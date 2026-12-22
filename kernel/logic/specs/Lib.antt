@@ -1,0 +1,6 @@
+from Prim.Native.Nat use ℕ, ◌^◌
+from native.Bool use eqb, ltb
+from std.Bool use cond
+
+abbrev pub failure_bit : ℕ → ℕ
+failure_bit n = cond (eqb n 0) 0 (cond (ltb n 10) (2 ^ n) 1024)

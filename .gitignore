@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.rattlebolt/
+.bazel-cache/
+kernel/bazel-*
+kernel/MODULE.bazel.lock
+dist/
+build/
+*.egg-info/

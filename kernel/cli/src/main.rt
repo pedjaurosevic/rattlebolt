@@ -1,0 +1,162 @@
+#![dialect(Rust)]
+
+//! Thin stdio JSON wrapper around the formally verified `gate_logic` crate.
+//! All state-transition invariants (INV-1..INV-4) are enforced and proved by AnTT
+//! inside `gate_logic::evaluate_gate`.
+
+use gate_logic::{evaluate_gate, GateInput};
+use std::io;
+use std::process;
+
+fn read_all_stdin() -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut buf = [0u8; 4096];
+    loop {
+        match io::read(0, &mut buf) {
+            Ok(0) => break,
+            Ok(n) => out.extend_from_slice(&buf[..n]),
+            Err(_) => process::exit(2),
+        }
+    }
+    out
+}
+
+fn find_json_value<'a>(s: &'a str, key: &str) -> Option<&'a str> {
+    let mut pat = String::new();
+    pat.push('"');
+    pat.push_str(key);
+    pat.push('"');
+
+    let bytes = s.as_bytes();
+    let pbytes = pat.as_bytes();
+    if pbytes.len() > bytes.len() {
+        return None;
+    }
+
+    let mut idx: usize = 0;
+    while idx + pbytes.len() <= bytes.len() {
+        if &bytes[idx..idx + pbytes.len()] == pbytes {
+            let mut pos = idx + pbytes.len();
+            while pos < bytes.len() && (bytes[pos] == b' ' || bytes[pos] == b'\t' || bytes[pos] == b'\n' || bytes[pos] == b'\r') {
+                pos += 1;
+            }
+            if pos < bytes.len() && bytes[pos] == b':' {
+                pos += 1;
+                while pos < bytes.len() && (bytes[pos] == b' ' || bytes[pos] == b'\t' || bytes[pos] == b'\n' || bytes[pos] == b'\r') {
+                    pos += 1;
+                }
+                let start = pos;
+                while pos < bytes.len()
+                    && bytes[pos] != b','
+                    && bytes[pos] != b'}'
+                    && bytes[pos] != b' '
+                    && bytes[pos] != b'\t'
+                    && bytes[pos] != b'\n'
+                    && bytes[pos] != b'\r'
+                {
+                    pos += 1;
+                }
+                return Some(&s[start..pos]);
+            }
+        }
+        idx += 1;
+    }
+    None
+}
+
+fn parse_u64(s: &str, key: &str) -> Option<u64> {
+    let raw = find_json_value(s, key)?;
+    if raw.is_empty() {
+        return None;
+    }
+    let mut val: u64 = 0;
+    for b in raw.bytes() {
+        if !b.is_ascii_digit() {
+            return None;
+        }
+        val = val.checked_mul(10)?.checked_add((b - b'0') as u64)?;
+    }
+    Some(val)
+}
+
+fn parse_u32(s: &str, key: &str) -> Option<u32> {
+    let v = parse_u64(s, key)?;
+    if v > 4294967295 {
+        return None;
+    }
+    Some(v as u32)
+}
+
+fn parse_u16(s: &str, key: &str) -> Option<u16> {
+    let v = parse_u64(s, key)?;
+    if v > 65535 {
+        return None;
+    }
+    Some(v as u16)
+}
+
+fn parse_u8(s: &str, key: &str) -> Option<u8> {
+    let v = parse_u64(s, key)?;
+    if v > 255 {
+        return None;
+    }
+    Some(v as u8)
+}
+
+fn parse_bool(s: &str, key: &str) -> Option<bool> {
+    let raw = find_json_value(s, key)?;
+    if raw == "true" {
+        Some(true)
+    } else if raw == "false" {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+fn parse_input(s: &str) -> Option<GateInput> {
+    Some(GateInput {
+        current_tree_hi: parse_u64(s, "current_tree_hi")?,
+        current_tree_lo: parse_u64(s, "current_tree_lo")?,
+        evidence_tree_hi: parse_u64(s, "evidence_tree_hi")?,
+        evidence_tree_lo: parse_u64(s, "evidence_tree_lo")?,
+        exit_code: parse_u32(s, "exit_code")?,
+        tests_ran_before: parse_u32(s, "tests_ran_before")?,
+        tests_ran_after: parse_u32(s, "tests_ran_after")?,
+        tests_skipped_before: parse_u32(s, "tests_skipped_before")?,
+        tests_skipped_after: parse_u32(s, "tests_skipped_after")?,
+        test_files_modified: parse_bool(s, "test_files_modified")?,
+        allow_test_edits: parse_bool(s, "allow_test_edits")?,
+        verifier_enabled: parse_bool(s, "verifier_enabled")?,
+        verifier_label: parse_u8(s, "verifier_label")?,
+        verifier_confidence_bp: parse_u16(s, "verifier_confidence_bp")?,
+        min_confidence_bp: parse_u16(s, "min_confidence_bp")?,
+        attempt_count: parse_u32(s, "attempt_count")?,
+        max_attempts: parse_u32(s, "max_attempts")?,
+        seen_failures_mask: parse_u32(s, "seen_failures_mask")?,
+        last_failure_code: parse_u8(s, "last_failure_code")?,
+        same_failure_streak: parse_u32(s, "same_failure_streak")?,
+        strategy_changed: parse_bool(s, "strategy_changed")?,
+    })
+}
+
+fn main() {
+    let raw = read_all_stdin();
+    let text = match String::from_utf8(raw) {
+        Ok(t) => t,
+        Err(_) => process::exit(2),
+    };
+    let input = match parse_input(&text) {
+        Some(i) => i,
+        None => process::exit(2),
+    };
+    let out = evaluate_gate(input);
+    println!(
+        "{{\"verdict\":{},\"failure_code\":{},\"next_attempt_count\":{},\"next_failures_mask\":{},\"next_same_failure_streak\":{}}}",
+        out.verdict,
+        out.failure_code,
+        out.next_attempt_count,
+        out.next_failures_mask,
+        out.next_same_failure_streak
+    );
+}

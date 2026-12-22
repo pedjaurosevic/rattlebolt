@@ -1,0 +1,9 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "rattlebolt_kernel",
+    deps = [
+        "//logic:gate_logic",
+        "@rattle//library/std",
+    ],
+)
