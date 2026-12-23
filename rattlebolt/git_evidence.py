@@ -94,6 +94,12 @@ def ensure_git_repo(workspace: Path) -> Path:
     return Path(res.stdout.strip()).resolve()
 
 
+def staged_tree_matches(workspace: Path, expected_tree: str) -> bool:
+    """Use Git's active index, including the temporary index of a partial commit."""
+    result = _run_git(workspace, ["write-tree"])
+    return result.returncode == 0 and result.stdout.strip() == expected_tree
+
+
 def compute_git_tree_hash(workspace: Path) -> str:
     """Compute a deterministic git tree SHA-1 over the full working tree
     (tracked + modified + untracked non-ignored files), excluding `.rattlebolt/`

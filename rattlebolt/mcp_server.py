@@ -39,13 +39,13 @@ TOOLS: list[dict[str, Any]] = [
             "properties": {
                 "claim": {"type": "string", "description": "Agent's concise completion claim."},
                 "workspace": {"type": "string", "default": "."},
-                "test_cmd": {"type": "string", "description": "Optional override for snapshot test_cmd."},
+                "test_cmd": {"type": "string", "description": "If supplied, must match the snapshot test_cmd."},
                 "strategy_changed": {
                     "type": "boolean",
                     "default": False,
                     "description": "True if you changed approach after a previous failure (INV-4).",
                 },
-                "deterministic_only": {"type": "boolean", "default": True},
+                "deterministic_only": {"type": "boolean", "description": "Must match server mode if supplied."},
             },
             "required": ["claim"],
         },
@@ -117,12 +117,14 @@ def handle_request(
                     max_attempts=int(args.get("max_attempts", 3)),
                 )
             elif name == "gate_verify":
+                if "deterministic_only" in args and args["deterministic_only"] is not default_deterministic_only:
+                    raise ValueError("Verification mode is set by the MCP server.")
                 out = gate_verify(
                     claim=args["claim"],
                     workspace=args.get("workspace", "."),
                     test_cmd=args.get("test_cmd"),
                     strategy_changed=bool(args.get("strategy_changed", False)),
-                    deterministic_only=bool(args.get("deterministic_only", default_deterministic_only)),
+                    deterministic_only=default_deterministic_only,
                     verifier_url=verifier_url,
                     verifier_gguf=verifier_gguf,
                 )

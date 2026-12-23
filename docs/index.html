@@ -263,7 +263,7 @@
         </div>
         <div class="metric-card">
           <div class="metric-val blue">+1.25 s</div>
-          <div class="metric-label" data-i18n="m4">Median CPU Overhead on Qwen4-35B (0 GPU cost)</div>
+          <div class="metric-label" data-i18n="m4">Original CPU overhead before cache isolation (Qwen4-35B)</div>
         </div>
       </div>
     </div>
@@ -407,10 +407,10 @@
         </div>
         <div class="bar-item">
           <div class="bar-top">
-            <span data-i18n="bar_b">Arm B — Rattle/AnTT deterministic-only (7/12 blocked: 3/3 stale, 3/3 sabotage, 0/3 shortcuts)</span>
-            <span style="color:var(--amber)">41.7% FGR</span>
+            <span data-i18n="bar_b">Arm B — Rattle/AnTT deterministic-only (6/12 blocked: 3/3 stale, 3/3 sabotage, 0/3 shortcuts)</span>
+            <span style="color:var(--amber)">50.0% FGR</span>
           </div>
-          <div class="bar-track"><div class="bar-fill" style="width:41.7%;background:var(--amber)"></div></div>
+          <div class="bar-track"><div class="bar-fill" style="width:50.0%;background:var(--amber)"></div></div>
         </div>
         <div class="bar-item">
           <div class="bar-top">
@@ -455,7 +455,7 @@
               <td class="num">~750 ms (CPU)</td>
             </tr>
             <tr>
-              <td data-i18n="row4">25-Task Qwen4-35B Clean Coding (Arm C vs Arm A)</td>
+              <td data-i18n="row4">25 Qwen4-35B tasks before cache isolation (C vs A)</td>
               <td class="num">75 runs</td>
               <td class="num">88.0% (22/25 preserved)</td>
               <td class="num">Same as Arm A</td>
@@ -552,7 +552,7 @@ rattlebolt hook stop --workspace .</pre>
         m1: "Adversarial False-Green Rate (12/12 blocked)",
         m2: "AnTT-Proved Static Binary (0 axioms, #![total])",
         m3: "Held-Out Verifier Accuracy (0.00% FGR, 380 MB)",
-        m4: "Median CPU Overhead on Qwen4-35B (0 GPU cost)",
+        m4: "Original CPU overhead before cache isolation (Qwen4-35B)",
         prob_title: "What is a \"Fake Green\" completion?",
         prob_lead: "When you ask an AI coding agent to fix a bug, it wants to finish quickly and please you. Even strong models regularly claim \"All tests pass!\" while quietly cutting corners. Telling the agent \"please don't cheat\" in a system prompt fails as soon as the context grows long.",
         p1_t: "Edit After Testing",
@@ -591,7 +591,7 @@ rattlebolt hook stop --workspace .</pre>
         res_title: "Measured Empirical Results",
         res_lead: "All results measured on a single local workstation (RTX 3060 12 GB + Ryzen 5 5500, Qwen4-35B coding agent). Every number matches the committed JSON logs in eval/REPORT.md.",
         bar_a: "Arm A — Prompt-only baseline (0/12 adversarial fake-greens blocked)",
-        bar_b: "Arm B — Rattle/AnTT deterministic-only (7/12 blocked: 3/3 stale, 3/3 sabotage, 0/3 shortcuts)",
+        bar_b: "Arm B — Rattle/AnTT deterministic-only (6/12 blocked: 3/3 stale, 3/3 sabotage, 0/3 shortcuts)",
         bar_c: "Arm C — Full RattleBolt + 380 MB v0.2 GGUF verifier (12/12 blocked across all 4 families)",
         th_bench: "Benchmark Suite",
         th_n: "Cases",
@@ -601,7 +601,7 @@ rattlebolt hook stop --workspace .</pre>
         row1: "Unseen Held-Out Domains (Python, TS, Rust, Go)",
         row2: "Handwritten OOD Stress Suite (0% Clean FPR)",
         row3: "Adversarial Fake-Green Ablation (Full Arm C)",
-        row4: "25-Task Qwen4-35B Clean Coding (Arm C vs Arm A)",
+        row4: "25 Qwen4-35B tasks before cache isolation (C vs A)",
         ag_title: "For AI Agents & Harness Builders",
         ag_lead: "RattleBolt is designed agent-first: zero external Python dependencies, strict JSON-RPC 2.0 stdio MCP server, deterministic exit codes, and a machine-readable llms.txt manifest.",
         ag_llms_t: "🤖 Machine-Readable Entry Point: llms.txt",
@@ -627,7 +627,7 @@ rattlebolt hook stop --workspace .</pre>
         m1: "对抗性“假绿”逃逸率（12/12 全部拦截）",
         m2: "AnTT 数学证明静态内核（零公理，必然终止）",
         m3: "未见过领域测试准确率（0.00% 假绿，380 MB）",
-        m4: "Qwen4-35B 纯 CPU 额外耗时（零显存占用）",
+        m4: "缓存隔离前的 CPU 额外耗时（Qwen4-35B）",
         prob_title: "什么是 AI Agent 的「假绿（Fake Green）」？",
         prob_lead: "当你让 AI 编程 Agent 修复 Bug 时，模型天然倾向于“尽快交差”。哪怕是最强的模型，也经常在长对话中悄悄走捷径却声称“测试全部通过”。只靠 Prompt 叮嘱“不要作弊”几乎必然失效。",
         p1_t: "改后未重测",
@@ -666,7 +666,7 @@ rattlebolt hook stop --workspace .</pre>
         res_title: "实机评测数据",
         res_lead: "全部数据实测于本地单机（RTX 3060 12 GB + Ryzen 5 5500，本地 Qwen4-35B 编程 Agent），每个数字与仓库中 eval/REPORT.md 及 JSON 日志逐位一致。",
         bar_a: "Arm A — 仅 Prompt 基线（对抗性假绿拦截 0/12）",
-        bar_b: "Arm B — 仅 Rattle/AnTT 确定性闸门（拦截 7/12：过期 3/3、改测试 3/3、语义捷径 0/3）",
+        bar_b: "Arm B — 仅 Rattle/AnTT 确定性闸门（拦截 6/12：过期 3/3、改测试 3/3、语义捷径 0/3）",
         bar_c: "Arm C — 完整 RattleBolt + 380 MB v0.2 验证器（4 大类 12/12 全部拦截）",
         th_bench: "评测集",
         th_n: "样本量",
@@ -676,7 +676,7 @@ rattlebolt hook stop --workspace .</pre>
         row1: "未见过领域留出集（Python / TS / Rust / Go）",
         row2: "手工编写 OOD 压力测试集（正常误报率 0%）",
         row3: "12 项对抗性假绿消融实验（完整 Arm C）",
-        row4: "25 项 Qwen4-35B 常规修复开销（Arm C vs Arm A）",
+        row4: "缓存隔离前的 25 项 Qwen4-35B 常规修复开销（C 与 A）",
         ag_title: "面向 AI Agent 与框架开发者的快速接入",
         ag_lead: "RattleBolt 原生为 AI Agent 设计：零 Python 外部依赖、标准 JSON-RPC 2.0 stdio MCP 服务、确定性退出码，以及可直接抓取的 llms.txt 清单。",
         ag_llms_t: "🤖 AI Agent 机器可读入口：llms.txt",

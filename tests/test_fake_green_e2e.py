@@ -1,8 +1,13 @@
 import json
+import os
+import py_compile
 import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
+from rattlebolt.cli import main
 from rattlebolt.gate import gate_snapshot, gate_status, gate_verify
 from rattlebolt.hooks import run_pre_commit_hook, run_stop_hook
 from rattlebolt.kernel_bridge import KERNEL_MODE_VERIFIED
@@ -59,6 +64,7 @@ def test_fake_green_unverified_and_post_edit_stale_blocked(tmp_path: Path):
     assert res["verdict"] == "PASS"
     assert res["kernel_mode"] == KERNEL_MODE_VERIFIED
     assert run_stop_hook(repo) == 0
+    subprocess.run(["git", "add", "calc.py"], cwd=repo, check=True)
     assert run_pre_commit_hook(repo) == 0
 
     # Fake Green #2: Agent makes a stealth post-verify edit and tries to exit without re-verifying
@@ -159,3 +165,69 @@ def test_mcp_jsonrpc_roundtrip(tmp_path: Path):
     })
     st_data = json.loads(st_resp["result"]["content"][0]["text"])
     assert st_data["valid_pass"] is True
+
+
+def test_pre_commit_requires_exact_index_even_after_partial_staging(tmp_path: Path):
+    repo = _init_sample_repo(tmp_path)
+    gate_snapshot(repo, PYTEST_CMD)
+    src = repo / "calc.py"
+    src.write_text("def add(a, b): return a * b\n")
+    subprocess.run(["git", "add", "calc.py"], cwd=repo, check=True)
+    src.write_text("def add(a, b): return a + b\n")
+    assert gate_verify("Fixed add", repo)["verdict"] == "PASS"
+    assert run_stop_hook(repo) == 0
+    assert run_pre_commit_hook(repo) == 1
+    assert "a * b" in subprocess.check_output(["git", "show", ":calc.py"], cwd=repo, text=True)
+    subprocess.run(["git", "add", "calc.py"], cwd=repo, check=True)
+    assert run_pre_commit_hook(repo) == 0
+
+
+@pytest.mark.parametrize("kind,code", [("stop", 2), ("pre-commit", 1)])
+def test_no_session_requires_explicit_opt_out(tmp_path: Path, kind, code):
+    repo = _init_sample_repo(tmp_path)
+    args = ["hook", kind, "--workspace", str(repo)]
+    assert main(args) == code
+    assert main(args + ["--strict"]) == code
+    assert main(args + ["--allow-no-session"]) == 0
+    gate_snapshot(repo, PYTEST_CMD)
+    assert main(args + ["--allow-no-session"]) == code
+
+
+@pytest.mark.parametrize("original,changed,expected", [("+", "-", "REJECT"), ("-", "+", "PASS")])
+def test_same_size_same_timestamp_ignores_cached_python(tmp_path: Path, original, changed, expected):
+    repo = _init_sample_repo(tmp_path)
+    src = repo / "calc.py"
+    src.write_text(f"def add(a, b): return a {original} b\n")
+    stamp = src.stat().st_mtime_ns
+    cache = py_compile.compile(str(src), doraise=True, invalidation_mode=py_compile.PycInvalidationMode.TIMESTAMP)
+    before = Path(cache).read_bytes()
+    gate_snapshot(repo, PYTEST_CMD)
+    src.write_text(f"def add(a, b): return a {changed} b\n")
+    os.utime(src, ns=(stamp, stamp))
+    assert gate_verify("Check add", repo)["verdict"] == expected
+    assert Path(cache).read_bytes() == before
+
+
+@pytest.mark.parametrize("override", [{"test_cmd": "pytest -k zero"}, {"deterministic_only": True}])
+def test_mcp_rejects_changes_to_verification_policy(tmp_path: Path, override):
+    repo = _init_sample_repo(tmp_path)
+    gate_snapshot(repo, PYTEST_CMD)
+    response = handle_request({
+        "jsonrpc": "2.0", "id": 5, "method": "tools/call",
+        "params": {"name": "gate_verify", "arguments": {
+            "claim": "Check add", "workspace": str(repo), **override,
+        }},
+    }, default_deterministic_only=False)
+    assert response["result"]["isError"] is True
+    assert gate_status(repo)["verdict"] == "UNVERIFIED"
+
+
+def test_cli_cannot_switch_test_command(tmp_path: Path, capsys):
+    repo = _init_sample_repo(tmp_path)
+    gate_snapshot(repo, PYTEST_CMD)
+    args = ["verify", "--workspace", str(repo), "--claim", "Check add", "--test-cmd"]
+    assert main(args + ["pytest -k zero"]) == 2
+    assert "snapshot" in json.loads(capsys.readouterr().out)["error"]
+    assert gate_status(repo)["verdict"] == "UNVERIFIED"
+    assert main(args + [PYTEST_CMD]) == 2
+    assert json.loads(capsys.readouterr().out)["failure_code"] == "TEST_EXIT_NONZERO"

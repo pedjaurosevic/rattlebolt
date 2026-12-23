@@ -4,7 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "rattlebolt"
-version = "0.1.0"
+# Previous package version was 0.1.0.
+version = "0.2.1"
 description = "Proof-carrying completion gate for AI coding agents (Rattle/AnTT kernel + local verifier + MCP & hard hooks)"
 readme = "README.md"
 requires-python = ">=3.10"

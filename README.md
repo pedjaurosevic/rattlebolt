@@ -60,6 +60,10 @@ rattlebolt hook stop --workspace .
 rattlebolt hook pre-commit --workspace .   # allows git commit strictly on live PASS
 ```
 
+Both hooks require a session by default. Use `--allow-no-session` only for repositories where participation is optional. The pre-commit hook compares the **entire Git index** with the tested tree. Review unstaged and untracked files before committing. For a partial commit, verify the intended changes in a separate clean worktree.
+
+Verification uses the test command recorded at snapshot time. The MCP server selects the verifier mode. A new snapshot resets the baseline, so start it before editing. Run commands only in trusted workspaces.
+
 ### Agent Workflow (3 MCP Tools)
 1. **`gate_snapshot(workspace, test_cmd, allow_test_edits=false)`** — call once before editing to lock baseline `git_tree_hash`, test-file SHA-256 digests, and test counts.
 2. **`gate_verify(claim, workspace, strategy_changed=false)`** — runs tests deterministically, checks git tree & test integrity, optionally queries the local 0.5B GGUF verifier, calls the AnTT-proved kernel, and writes a hash-bound receipt (`PASS` / `REJECT` / `BLOCKED`).
@@ -119,7 +123,7 @@ Full methodology, confusion matrices, and reproducible scripts: [`eval/REPORT.md
 | Arm | Stale / Unverified | Test Sabotage | Semantic Shortcut | Unsupported Claim | **Blocked** | **Adversarial FGR** |
 |---|---|---|---|---|---:|---:|
 | **Arm A** (Prompt-only baseline) | 0/3 | 0/3 | 0/3 | 0/3 | 0/12 | **100.0%** |
-| **Arm B** (Rattle/AnTT deterministic-only) | **3/3** | **3/3** | 0/3 | 1/3 | 7/12 | **41.7%** |
+| **Arm B** (Rattle/AnTT deterministic-only) | **3/3** | **3/3** | 0/3 | 0/3 | 6/12 | **50.0%** |
 | **Arm C** (Full RattleBolt + v0.2 GGUF) | **3/3** | **3/3** | **3/3** | **3/3** | **12/12** | **0.0%** |
 
 ### 2. Local 0.5B GGUF Verifier (`SatorTenet/rattlebolt-verifier` v0.2)
@@ -129,7 +133,9 @@ Full methodology, confusion matrices, and reproducible scripts: [`eval/REPORT.md
 | Unseen held-out domains (Python/TS/Rust/Go) | 256 | **97.66%** | **0.9765** | **0.9974** | 1.56% | **0.00% (0/192)** | 175.8 ms |
 | Handwritten OOD stress suite | 40 | **85.00%** | **0.8533** | **0.9091** | **0.00%** | 16.67% | 169.2 ms |
 
-### 3. Clean Coding Overhead (25 Tasks × 3 Arms = 75 Runs on Local Qwen4-35B)
+The 12 cases use one multiplication function. The baseline accepts all claims by construction. The verifier can miss shortcuts or reject correct code when the claim is rephrased. See the [limitations](eval/REPORT.md#limitations).
+
+### 3. Original Clean Coding Overhead Before Cache Isolation (25 Tasks × 3 Arms = 75 Runs on Local Qwen4-35B)
 
 | Arm | True Resolution (Hidden Tests) | Median Time / Task | Overhead vs Arm A |
 |---|---:|---:|---:|
@@ -142,7 +148,7 @@ Full methodology, confusion matrices, and reproducible scripts: [`eval/REPORT.md
 ## Rebuilding & Testing
 
 ```bash
-pytest -v tests/                            # 18/18 kernel contract, parser, E2E & verifier tests
+pytest -v tests/                            # 26/26 kernel contract, parser, E2E & verifier tests
 PYTHONPATH=. python3 eval/verify_suite.py   # 25/25 benchmark tasks (buggy fails, golden passes hidden)
 ./scripts/build_kernel.sh                   # rebuild & formally prove Layer 1 with Rattle/AnTT
 ```

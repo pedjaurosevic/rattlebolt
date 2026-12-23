@@ -167,7 +167,9 @@ def gate_verify(
             f"No active RattleBolt session in {root}. Run gate_snapshot first."
         )
 
-    cmd = test_cmd or session["test_cmd"]
+    cmd = session["test_cmd"]
+    if test_cmd is not None and test_cmd != cmd:
+        raise ValueError("test_cmd must match the snapshot. Start a new snapshot to change it.")
     patterns = tuple(session.get("test_patterns") or DEFAULT_TEST_PATTERNS)
 
     # 1. Measure tree hash before tests, run tests, then measure live tree hash after.

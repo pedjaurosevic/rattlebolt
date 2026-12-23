@@ -96,7 +96,7 @@ Kept deliberately tiny and side-effect-free (no HTTP, no git parsing, no UI) so 
 1. **`gate_snapshot(workspace, test_cmd, allow_test_edits=false)`**
    Captures baseline `git_tree_hash`, test-file hashes, `tests_ran_before`, and `tests_skipped_before` in `.rattlebolt/session.json`.
 2. **`gate_verify(claim, test_cmd)`**
-   Executes `test_cmd`, collects `git diff` + fresh `git_tree_hash` + parsed test counts, queries the local GGUF verifier (unless `--deterministic-only`), invokes the Rattle kernel binary, and returns:
+   Requires the snapshot command and the MCP server’s verifier mode. Executes `test_cmd` with a fresh Python bytecode cache, collects `git diff` + fresh `git_tree_hash` + parsed test counts, queries the local GGUF verifier (unless `--deterministic-only`), invokes the Rattle kernel binary, and returns:
    - `PASS` + writes hash-bound `.rattlebolt/receipt.json`, or
    - `REJECT` / `BLOCKED` + exact counterexample fields so the agent self-corrects.
 3. **`gate_status(workspace)`**
@@ -105,7 +105,8 @@ Kept deliberately tiny and side-effect-free (no HTTP, no git parsing, no UI) so 
 ### Hard Enforcement (Why MCP Alone Is Not Enough)
 An agent can forget or skip calling an MCP tool. Two 10-line hooks close the loop:
 - **Agent `Stop` hook:** `rattlebolt hook stop` — blocks session completion unless `gate_status()` is `PASS` for the live tree hash (or an explicit `BLOCKED` handoff was recorded).
-- **Git hook:** `rattlebolt hook pre-commit` — blocks commit on unverified or tampered working trees.
+- **Git hook:** `rattlebolt hook pre-commit` — requires the complete staged tree and the live working tree to match the same PASS receipt.
+- Both hooks require a session by default. `--allow-no-session` permits operation without one.
 
 ---
 

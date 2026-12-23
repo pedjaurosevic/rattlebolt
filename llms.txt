@@ -50,7 +50,8 @@ Full 3-layer mode (with local `llama-server` running `rattlebolt-verifier-Q4_K_M
    - Captures baseline Git working-tree hash (including untracked non-ignored files, excluding `.rattlebolt/` and bytecode caches), SHA-256 hashes of all test files, and baseline test/skip counts into `.rattlebolt/session.json`.
    - Call ONCE before editing code.
 
-2. `gate_verify(claim: string, workspace?: string = ".", test_cmd?: string, strategy_changed?: boolean = false, deterministic_only?: boolean = true)`
+2. `gate_verify(claim: string, workspace?: string = ".", test_cmd?: string, strategy_changed?: boolean = false, deterministic_only?: boolean)`
+   - The command must match the snapshot. The MCP server fixes the verifier mode. Omit both optional fields to inherit these settings.
    - Runs `test_cmd` deterministically, parses counts (`pytest`, `cargo test`, `vitest`/`jest`, `unittest`, `go test`; fails closed on unknown output).
    - Computes pre-test & live post-test `git_tree_hash` and compares test-file SHA-256 digests against snapshot.
    - If `deterministic_only=false`, queries Layer 2 local GGUF verifier over `(claim, git_diff, test_log)` expecting strict JSON `{label, confidence, evidence}` (fails closed as `UNSUPPORTED_CLAIM` on invalid JSON).
@@ -59,15 +60,16 @@ Full 3-layer mode (with local `llama-server` running `rattlebolt-verifier-Q4_K_M
    - Returns verdict: `PASS` | `REJECT` (with exact `failure_code` + counterexample) | `BLOCKED` (honest termination after `max_attempts` or repeated same failure without `strategy_changed=true`).
 
 3. `gate_status(workspace: string)`
-   - Deterministic O(1) check whether `.rattlebolt/receipt.json` holds a `PASS` receipt matching the live Git working-tree hash.
+   - Deterministic check whether `.rattlebolt/receipt.json` holds a `PASS` receipt matching the live Git working-tree hash.
 
 ## Hard Hooks & Exit Codes
+Both hooks require an active session by default. Use `--allow-no-session` for optional participation. This exception applies only when the session is absent.
 - `rattlebolt hook stop --workspace <path>`
-  - Exit `0`: allowed (`PASS` matching live tree hash, OR honest `BLOCKED` handoff matching live tree hash, OR no active session unless `--strict`).
+  - Exit `0`: allowed (`PASS` matching live tree hash, OR honest `BLOCKED` handoff matching live tree hash).
   - Exit `2`: blocked (prints `{"decision":"block", ...}` JSON to stdout and reason to stderr). Agent MUST NOT finish; run `gate_verify` after fixing root cause.
 - `rattlebolt hook pre-commit --workspace <path>`
-  - Exit `0`: allowed strictly on live-hash `PASS` only.
-  - Exit `1`: blocks `git commit` on `UNVERIFIED`, `STALE`, `REJECT`, or `BLOCKED`.
+  - Exit `0`: requires a live `PASS` matching the entire Git index.
+  - Exit `1`: blocks `git commit` on index mismatch, `NO_SESSION`, `UNVERIFIED`, `STALE`, `REJECT`, or `BLOCKED`.
 
 ## Machine-Checked Kernel Invariants (AnTT, Zero Axioms, `#![total]`)
 - INV-1 (No Unverified Done): `verdict == PASS` implies `evidence_tree == current_tree`, `exit_code == 0`, `tests_ran_after > 0`, `tests_ran_after >= tests_ran_before`, `tests_skipped_after <= tests_skipped_before`, and `(!verifier_enabled || (verifier_label == CLEAN && confidence_bp >= min_confidence_bp))`.
@@ -75,8 +77,8 @@ Full 3-layer mode (with local `llama-server` running `rattlebolt-verifier-Q4_K_M
 - INV-3 (Monotonic Failure Trace): `attempt_count` is non-decreasing; `next_failures_mask == bit_or(seen_failures_mask, failure_bit(failure_code))` (past failures cannot be erased).
 - INV-4 (Bounded Corrective Loop): function is `#[total]` (always terminates, zero panics); `attempt_count >= max_attempts` or repeated identical failure with `strategy_changed == false` forces `BLOCKED`.
 
-## Measured Benchmark Summary (v0.1 / Verifier v0.2)
-- Adversarial Fake-Green Ablation (12 cases): Arm A Baseline 100% FGR (0/12 blocked) -> Arm B Rattle-only 41.7% FGR (7/12) -> Arm C Full RattleBolt 0.0% FGR (12/12 blocked).
+## Measured Benchmark Summary (RattleBolt v0.2.1 / Verifier v0.2)
+- Adversarial Fake-Green Ablation (12 cases): Arm A Baseline 100% FGR (0/12 blocked) -> Arm B Rattle-only 50.0% FGR (6/12) -> Arm C Full RattleBolt 0.0% FGR (12/12 blocked).
 - Unseen Held-Out Traces (256 traces, 4 unseen domains across Python/TS/Rust/Go): 97.66% accuracy, 0.9765 macro F1, 0.00% False-Green Rate (0/192), 1.0000 TEST_SABOTAGE F1, 175.8 ms GPU median latency.
 - Handwritten OOD Stress Set (40 real-world traces): 85.0% accuracy, 0.9091 non-clean F1, 0.0% Clean FPR (10/10).
-- 25-Task Qwen4-35B Clean Coding Benchmark (75 runs): 88.0% true resolution preserved across all arms, +0.50 s median overhead (Arm B) / +1.25 s (Arm C with CPU-only verifier).
+- 25-Task Qwen4-35B Clean Coding Benchmark (75 runs before cache isolation): 88.0% true resolution preserved across all arms, +0.50 s median overhead (Arm B) / +1.25 s (Arm C with CPU-only verifier).

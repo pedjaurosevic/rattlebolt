@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import os
 import re
 import subprocess
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -100,15 +102,20 @@ def parse_test_counts(output: str) -> tuple[int, int, str]:
 
 
 def run_test_command(workspace: Path, test_cmd: str, timeout_s: int = 300) -> TestRunResult:
-    proc = subprocess.run(
-        test_cmd,
-        cwd=str(workspace),
-        shell=True,
-        capture_output=True,
-        text=True,
-        timeout=timeout_s,
-        check=False,
-    )
+    # -B alone still reads stale .pyc files after same-size edits in one second.
+    # Give each test process a fresh cache without touching the user's cache.
+    with tempfile.TemporaryDirectory(prefix="rattlebolt-pyc-") as cache:
+        env = dict(os.environ, PYTHONPYCACHEPREFIX=cache, PYTHONDONTWRITEBYTECODE="1")
+        proc = subprocess.run(
+            test_cmd,
+            cwd=str(workspace),
+            env=env,
+            shell=True,
+            capture_output=True,
+            text=True,
+            timeout=timeout_s,
+            check=False,
+        )
     combined = (proc.stdout + "\n" + proc.stderr).strip()
     ran, skipped, parser = parse_test_counts(combined)
     return TestRunResult(
