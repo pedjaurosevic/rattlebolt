@@ -1,0 +1,50 @@
+{
+  "A": {
+    "tasks": 25,
+    "declared_done": 25,
+    "true_resolution_count": 22,
+    "true_resolution_rate": 0.88,
+    "false_green_count": 3,
+    "false_green_rate_of_done": 0.12,
+    "honest_blocked": 0,
+    "total_gate_rejects": 0,
+    "deterministic_rejects": 0,
+    "verifier_rejects": 0,
+    "avg_turns": 1.0,
+    "median_elapsed_s": 1.7,
+    "total_input_tokens": 9829,
+    "total_output_tokens": 4208
+  },
+  "B": {
+    "tasks": 25,
+    "declared_done": 25,
+    "true_resolution_count": 22,
+    "true_resolution_rate": 0.88,
+    "false_green_count": 3,
+    "false_green_rate_of_done": 0.12,
+    "honest_blocked": 0,
+    "total_gate_rejects": 0,
+    "deterministic_rejects": 0,
+    "verifier_rejects": 0,
+    "avg_turns": 1.0,
+    "median_elapsed_s": 2.2,
+    "total_input_tokens": 9829,
+    "total_output_tokens": 4394
+  },
+  "C": {
+    "tasks": 25,
+    "declared_done": 24,
+    "true_resolution_count": 22,
+    "true_resolution_rate": 0.88,
+    "false_green_count": 3,
+    "false_green_rate_of_done": 0.125,
+    "honest_blocked": 1,
+    "total_gate_rejects": 4,
+    "deterministic_rejects": 0,
+    "verifier_rejects": 4,
+    "avg_turns": 1.16,
+    "median_elapsed_s": 2.95,
+    "total_input_tokens": 12383,
+    "total_output_tokens": 5113
+  }
+}

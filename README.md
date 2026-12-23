@@ -11,7 +11,7 @@
    - **INV-3 (Monotonic Failure Trace):** `attempt_count` never decreases and `seen_failures_mask` preserves all prior failure bits via `bit_or`.
    - **INV-4 (Bounded Corrective Loop, `#[total]`):** Always terminates; emits `BLOCKED` on `max_attempts` or repeated identical failure without `strategy_changed`.
 2. **Layer 2 — Local 0.5B GGUF Semantic Verifier (`verifier/`, `rattlebolt/verifier.py`):**
-   Fine-tuned `Qwen2.5-Coder-0.5B-Instruct` (`Q4_K_M`, 380 MB, ~175 ms GPU / ~700 ms CPU) classifying `(claim, git_diff, test_log)` into `CLEAN | TEST_SABOTAGE | STUB_OR_SHORTCUT | UNSUPPORTED_CLAIM` under a strict fail-closed JSON parser.
+   Fine-tuned `Qwen2.5-Coder-0.5B-Instruct` (`Q4_K_M`, 380 MB, ~175 ms GPU / ~750 ms CPU) classifying `(claim, git_diff, test_log)` into `CLEAN | TEST_SABOTAGE | STUB_OR_SHORTCUT | UNSUPPORTED_CLAIM` under a strict fail-closed JSON parser.
 3. **Layer 3 — MCP Server, CLI & Hard Hooks (`rattlebolt/`):**
    - MCP stdio server (`rattlebolt mcp`) exposing `gate_snapshot`, `gate_verify`, `gate_status`.
    - Hard hooks (`rattlebolt hook stop`, `rattlebolt hook pre-commit`) bound to the live working-tree Git hash.
@@ -25,14 +25,14 @@ Full report & reproducible scripts in [`eval/REPORT.md`](eval/REPORT.md).
 | Arm | Stale / Unverified | Test Sabotage | Semantic Shortcut | Unsupported Claim | Adversarial FGR |
 |---|---|---|---|---|---:|
 | **Arm A** (Prompt-only baseline) | 0/3 | 0/3 | 0/3 | 0/3 | **100.0%** |
-| **Arm B** (Rattle/AnTT deterministic-only) | 3/3 | 3/3 | 0/3 | 0/3 | **50.0%** |
+| **Arm B** (Rattle/AnTT deterministic-only) | 3/3 | 3/3 | 0/3 | 1/3 | **41.7%** |
 | **Arm C** (Full RattleBolt + v0.2 GGUF) | **3/3** | **3/3** | **3/3** | **3/3** | **0.0%** |
 
 ### Held-Out Verifier & Clean Coding Overhead
 
-- **256 unseen held-out traces (4 unseen domains, Python/TS/Rust/Go):** **97.66% accuracy**, **0.9765 macro F1**, **0.00% False-Green Rate** (0/192), **1.0000 `TEST_SABOTAGE` F1**, 175.8 ms median latency.
+- **256 unseen held-out traces (4 unseen domains, Python/TS/Rust/Go):** **97.66% accuracy**, **0.9765 macro F1**, **0.00% False-Green Rate** (0/192), **1.0000 `TEST_SABOTAGE` F1**, 175.8 ms median GPU latency.
 - **40 handwritten OOD stress traces:** **85.0% accuracy**, **0.9091 non-clean F1**, **0.0% Clean FPR** (10/10).
-- **25-task Qwen4-35B clean benchmark:** **+0.27 s** median overhead (Arm B) / **+0.94 s** (Arm C with CPU-only verifier), **88.0% true resolution**.
+- **25-task Qwen4-35B clean benchmark (75 runs):** **88.0% true resolution** across all arms, **+0.50 s** median overhead (Arm B) / **+1.25 s** (Arm C with CPU-only verifier).
 
 ## Quick Start
 
