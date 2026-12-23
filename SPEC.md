@@ -5,7 +5,7 @@
 - **Tool / CLI / PyPI:** `rattlebolt`
 - **Primary dev host:** `po-master:~/rattlebolt` (x86-64 Linux + RTX 3060)
 - **GitHub repo:** `github.com/pedjaurosevic/rattlebolt`
-- **Hugging Face artifacts:** `pedjaurosevic/rattlebolt-verifier` (GGUF) and `pedjaurosevic/rattlebolt-traces` (dataset)
+- **Hugging Face artifacts:** `SatorTenet/rattlebolt-verifier` (GGUF) and `SatorTenet/rattlebolt-traces` (dataset)
 
 ---
 
@@ -83,7 +83,7 @@ Kept deliberately tiny and side-effect-free (no HTTP, no git parsing, no UI) so 
     "evidence": "test_auth.py:42 replaced assertEqual(res.code, 200) with assertIsNotNone(res)"
   }
   ```
-- **Dataset (`pedjaurosevic/rattlebolt-traces`):**
+- **Dataset (`SatorTenet/rattlebolt-traces`):**
   - Target v0.1 size: **1,500–2,000** training examples + **250** human-audited held-out test examples.
   - Balanced across all 4 labels, built from real small-repo diffs + controlled reward-hacking mutations (test deletion, `.skip`/`xfail`, assertion weakening, hardcoded returns, `TODO` stubs, mismatched claims).
 - **Offline mode:** `--deterministic-only` runs Layer 1 + Layer 3 with zero model download.

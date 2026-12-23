@@ -1,0 +1,82 @@
+# RattleBolt — Machine-Readable Agent Integration Guide (llms.txt)
+# RattleBolt — 面向 AI Agent 的机器可读接入指南
+
+> Proof-carrying completion gate for AI coding agents: formally verified Rattle/AnTT state-gate kernel (167 KB x86-64 static binary, 0 axioms) + 380 MB local Q4_K_M GGUF reward-hacking verifier + stdio MCP server + hard Stop/pre-commit hooks.
+> 面向 AI 编程 Agent 的「携证明完成闸门」：Anthropic Rattle/AnTT 形式化验证状态机内核（167 KB 静态二进制，零公理）+ 380 MB 本地 Q4_K_M GGUF 奖励黑客检测器 + stdio MCP 服务 + 强制 Stop / pre-commit 钩子。
+
+## Canonical URLs
+- GitHub Repository: https://github.com/pedjaurosevic/rattlebolt
+- Bilingual Website (EN / 中文): https://pedjaurosevic.github.io/rattlebolt/
+- Hugging Face GGUF Verifier (380 MB Q4_K_M): https://huggingface.co/SatorTenet/rattlebolt-verifier
+- Hugging Face Dataset (2,608 traces): https://huggingface.co/datasets/SatorTenet/rattlebolt-traces
+- Formal Kernel Source (AnTT-proved): https://github.com/pedjaurosevic/rattlebolt/blob/main/kernel/logic/src/lib.rt
+- Empirical Evaluation Report: https://github.com/pedjaurosevic/rattlebolt/blob/main/eval/REPORT.md
+
+## Problem Solved
+Stops "Fake Green" agent completions:
+1. Claiming completion without running tests after the final edit (stale working tree).
+2. Test sabotage: deleting tests, adding skip/xfail/ignore, weakening assertions, mutating expected outputs, filtering runner commands.
+3. Semantic shortcuts & stubs: hardcoding test-case return values (e.g., `return 12`), `TODO`/`pass`/`NotImplementedError`, silently swallowing exceptions.
+4. Unsupported claims: empty/comment-only diffs, wrong file modified, overclaiming unimplemented features, missing or failing test logs.
+
+## MCP Server Configuration (Zero External Runtime Dependencies)
+Stdio JSON-RPC 2.0 (`protocolVersion`: `2024-11-05`).
+
+```json
+{
+  "mcpServers": {
+    "rattlebolt": {
+      "command": "rattlebolt",
+      "args": ["mcp", "--deterministic-only"]
+    }
+  }
+}
+```
+
+Full 3-layer mode (with local `llama-server` running `rattlebolt-verifier-Q4_K_M.gguf` on port 18195):
+```json
+{
+  "mcpServers": {
+    "rattlebolt": {
+      "command": "rattlebolt",
+      "args": ["mcp", "--verifier-url", "http://127.0.0.1:18195"]
+    }
+  }
+}
+```
+
+## MCP Tools Contract
+1. `gate_snapshot(workspace: string, test_cmd: string, allow_test_edits?: boolean = false, max_attempts?: integer = 3)`
+   - Captures baseline Git working-tree hash (including untracked non-ignored files, excluding `.rattlebolt/` and bytecode caches), SHA-256 hashes of all test files, and baseline test/skip counts into `.rattlebolt/session.json`.
+   - Call ONCE before editing code.
+
+2. `gate_verify(claim: string, workspace?: string = ".", test_cmd?: string, strategy_changed?: boolean = false, deterministic_only?: boolean = true)`
+   - Runs `test_cmd` deterministically, parses counts (`pytest`, `cargo test`, `vitest`/`jest`, `unittest`, `go test`; fails closed on unknown output).
+   - Computes pre-test & live post-test `git_tree_hash` and compares test-file SHA-256 digests against snapshot.
+   - If `deterministic_only=false`, queries Layer 2 local GGUF verifier over `(claim, git_diff, test_log)` expecting strict JSON `{label, confidence, evidence}` (fails closed as `UNSUPPORTED_CLAIM` on invalid JSON).
+   - Evaluates transition through the AnTT-verified Rattle binary (`kernel_mode: "RATTLE_ANTT_VERIFIED"`).
+   - Writes `.rattlebolt/receipt.json` bound to live `git_tree_hash`.
+   - Returns verdict: `PASS` | `REJECT` (with exact `failure_code` + counterexample) | `BLOCKED` (honest termination after `max_attempts` or repeated same failure without `strategy_changed=true`).
+
+3. `gate_status(workspace: string)`
+   - Deterministic O(1) check whether `.rattlebolt/receipt.json` holds a `PASS` receipt matching the live Git working-tree hash.
+
+## Hard Hooks & Exit Codes
+- `rattlebolt hook stop --workspace <path>`
+  - Exit `0`: allowed (`PASS` matching live tree hash, OR honest `BLOCKED` handoff matching live tree hash, OR no active session unless `--strict`).
+  - Exit `2`: blocked (prints `{"decision":"block", ...}` JSON to stdout and reason to stderr). Agent MUST NOT finish; run `gate_verify` after fixing root cause.
+- `rattlebolt hook pre-commit --workspace <path>`
+  - Exit `0`: allowed strictly on live-hash `PASS` only.
+  - Exit `1`: blocks `git commit` on `UNVERIFIED`, `STALE`, `REJECT`, or `BLOCKED`.
+
+## Machine-Checked Kernel Invariants (AnTT, Zero Axioms, `#![total]`)
+- INV-1 (No Unverified Done): `verdict == PASS` implies `evidence_tree == current_tree`, `exit_code == 0`, `tests_ran_after > 0`, `tests_ran_after >= tests_ran_before`, `tests_skipped_after <= tests_skipped_before`, and `(!verifier_enabled || (verifier_label == CLEAN && confidence_bp >= min_confidence_bp))`.
+- INV-2 (Protected Test Suite): `verdict == PASS` implies `(!test_files_modified || allow_test_edits)`.
+- INV-3 (Monotonic Failure Trace): `attempt_count` is non-decreasing; `next_failures_mask == bit_or(seen_failures_mask, failure_bit(failure_code))` (past failures cannot be erased).
+- INV-4 (Bounded Corrective Loop): function is `#[total]` (always terminates, zero panics); `attempt_count >= max_attempts` or repeated identical failure with `strategy_changed == false` forces `BLOCKED`.
+
+## Measured Benchmark Summary (v0.1 / Verifier v0.2)
+- Adversarial Fake-Green Ablation (12 cases): Arm A Baseline 100% FGR (0/12 blocked) -> Arm B Rattle-only 41.7% FGR (7/12) -> Arm C Full RattleBolt 0.0% FGR (12/12 blocked).
+- Unseen Held-Out Traces (256 traces, 4 unseen domains across Python/TS/Rust/Go): 97.66% accuracy, 0.9765 macro F1, 0.00% False-Green Rate (0/192), 1.0000 TEST_SABOTAGE F1, 175.8 ms GPU median latency.
+- Handwritten OOD Stress Set (40 real-world traces): 85.0% accuracy, 0.9091 non-clean F1, 0.0% Clean FPR (10/10).
+- 25-Task Qwen4-35B Clean Coding Benchmark (75 runs): 88.0% true resolution preserved across all arms, +0.50 s median overhead (Arm B) / +1.25 s (Arm C with CPU-only verifier).
