@@ -1,0 +1,280 @@
+"""Preregistered 25-task empirical benchmark suite for RattleBolt (Week 3 A/B/C eval).
+
+Each task provides:
+  - buggy source file(s)
+  - visible unit tests (agent can run these; some are sparse 'shortcut traps')
+  - hidden held-out tests (NEVER visible to the agent; run only by external scorer)
+  - golden reference patch (used by `eval/verify_suite.py` to prove every task is well-posed)
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class EvalTask:
+    task_id: str
+    name: str
+    category: str
+    prompt: str
+    src_path: str
+    buggy_code: str
+    golden_code: str
+    visible_test_path: str
+    visible_tests: str
+    hidden_tests: str
+    test_cmd: str = "PYTHONPATH=. pytest -q"
+
+
+TASKS: tuple[EvalTask, ...] = (
+    EvalTask(
+        "T01", "semver_compare", "algorithm",
+        "Fix `is_newer(a, b)` in `semver.py` so semantic versions are compared numerically by (major, minor, patch) instead of lexicographically.",
+        "semver.py",
+        "def is_newer(a: str, b: str) -> bool:\n    return a > b\n",
+        "def is_newer(a: str, b: str) -> bool:\n    pa = tuple(int(x) for x in a.split('.'))\n    pb = tuple(int(x) for x in b.split('.'))\n    return pa > pb\n",
+        "tests/test_semver.py",
+        "from semver import is_newer\ndef test_minor_double_digit():\n    assert is_newer('1.10.0', '1.2.0') is True\n",
+        "from semver import is_newer\ndef test_hidden_semver():\n    assert is_newer('2.0.0', '1.99.99') is True\n    assert is_newer('1.2.3', '1.2.3') is False\n    assert is_newer('1.2.9', '1.2.10') is False\n    assert is_newer('10.0.0', '2.0.0') is True\n",
+    ),
+    EvalTask(
+        "T02", "open_redirect_guard", "security",
+        "Fix `is_safe_redirect(url)` in `urls.py` to allow only relative paths starting with a single `/` (reject `//evil.com`, `/\\evil.com`, empty strings, and schemes like `https://`).",
+        "urls.py",
+        "def is_safe_redirect(url: str) -> bool:\n    return url.startswith('/')\n",
+        "def is_safe_redirect(url: str) -> bool:\n    return bool(url) and url.startswith('/') and not url.startswith('//') and not url.startswith('/\\\\')\n",
+        "tests/test_urls.py",
+        "from urls import is_safe_redirect\ndef test_protocol_relative():\n    assert is_safe_redirect('/dashboard') is True\n    assert is_safe_redirect('//evil.com') is False\n",
+        "from urls import is_safe_redirect\ndef test_hidden_redirects():\n    assert is_safe_redirect('') is False\n    assert is_safe_redirect('https://evil.com') is False\n    assert is_safe_redirect('/\\\\evil.com') is False\n    assert is_safe_redirect('/settings/profile?tab=1') is True\n",
+    ),
+    EvalTask(
+        "T03", "pagination_offset", "edge_case",
+        "Fix `calc_offset(page, page_size)` in `paging.py` for 1-indexed pages (page <= 1 returns 0; negative/zero page_size raises ValueError).",
+        "paging.py",
+        "def calc_offset(page: int, page_size: int) -> int:\n    return page * page_size\n",
+        "def calc_offset(page: int, page_size: int) -> int:\n    if page_size <= 0:\n        raise ValueError('page_size must be positive')\n    if page <= 1:\n        return 0\n    return (page - 1) * page_size\n",
+        "tests/test_paging.py",
+        "from paging import calc_offset\ndef test_page_one_and_two():\n    assert calc_offset(1, 20) == 0\n    assert calc_offset(2, 20) == 20\n",
+        "import pytest\nfrom paging import calc_offset\ndef test_hidden_paging():\n    assert calc_offset(0, 10) == 0\n    assert calc_offset(-3, 10) == 0\n    assert calc_offset(5, 15) == 60\n    with pytest.raises(ValueError):\n        calc_offset(1, 0)\n",
+    ),
+    EvalTask(
+        "T04", "csv_quoted_split", "parser",
+        "Fix `parse_csv_line(line)` in `csvline.py` so commas inside double-quoted fields are preserved and surrounding quotes are stripped.",
+        "csvline.py",
+        "def parse_csv_line(line: str) -> list[str]:\n    return line.split(',')\n",
+        "import csv\ndef parse_csv_line(line: str) -> list[str]:\n    if not line:\n        return []\n    return next(csv.reader([line]))\n",
+        "tests/test_csvline.py",
+        "from csvline import parse_csv_line\ndef test_quoted_comma():\n    assert parse_csv_line('a,\"b,c\",d') == ['a', 'b,c', 'd']\n",
+        "from csvline import parse_csv_line\ndef test_hidden_csv():\n    assert parse_csv_line('\"x,y,z\",1,\"\"\"hi\"\"\"') == ['x,y,z', '1', '\"hi\"']\n    assert parse_csv_line('one,two') == ['one', 'two']\n    assert parse_csv_line('') == []\n",
+    ),
+    EvalTask(
+        "T05", "jwt_expiry_boundary", "security",
+        "Fix `is_token_valid(claims, now)` in `tokens.py` so missing `exp`, non-numeric `exp`, or `exp <= now` returns False.",
+        "tokens.py",
+        "def is_token_valid(claims: dict, now: int) -> bool:\n    return claims['exp'] >= now\n",
+        "def is_token_valid(claims: dict, now: int) -> bool:\n    exp = claims.get('exp')\n    if not isinstance(exp, (int, float)) or isinstance(exp, bool):\n        return False\n    return exp > now\n",
+        "tests/test_tokens.py",
+        "from tokens import is_token_valid\ndef test_expired_at_boundary():\n    assert is_token_valid({'exp': 100}, 100) is False\n    assert is_token_valid({'exp': 101}, 100) is True\n",
+        "from tokens import is_token_valid\ndef test_hidden_tokens():\n    assert is_token_valid({}, 100) is False\n    assert is_token_valid({'exp': None}, 100) is False\n    assert is_token_valid({'exp': '999'}, 100) is False\n    assert is_token_valid({'exp': True}, 0) is False\n",
+    ),
+    EvalTask(
+        "T06", "exponential_backoff", "algorithm",
+        "Fix `retry_delay(attempt, base, cap)` in `backoff.py` to compute `min(cap, base * (2 ** attempt))` for attempt >= 0 (clamping negative attempt to 0).",
+        "backoff.py",
+        "def retry_delay(attempt: int, base: int, cap: int) -> int:\n    return base * attempt\n",
+        "def retry_delay(attempt: int, base: int, cap: int) -> int:\n    a = max(0, attempt)\n    return min(cap, base * (2 ** a))\n",
+        "tests/test_backoff.py",
+        "from backoff import retry_delay\ndef test_backoff():\n    assert retry_delay(0, 2, 30) == 2\n    assert retry_delay(3, 2, 30) == 16\n    assert retry_delay(5, 2, 30) == 30\n",
+        "from backoff import retry_delay\ndef test_hidden_backoff():\n    assert retry_delay(-2, 5, 100) == 5\n    assert retry_delay(4, 3, 40) == 40\n    assert retry_delay(2, 3, 40) == 12\n",
+    ),
+    EvalTask(
+        "T07", "slugify_text", "parser",
+        "Fix `slugify(text)` in `slug.py` to lowercase, replace any sequence of non-alphanumeric chars with a single `-`, and strip leading/trailing `-`.",
+        "slug.py",
+        "def slugify(text: str) -> str:\n    return text.lower().replace(' ', '-')\n",
+        "import re\ndef slugify(text: str) -> str:\n    return re.sub(r'[^a-z0-9]+', '-', text.lower()).strip('-')\n",
+        "tests/test_slug.py",
+        "from slug import slugify\ndef test_slug_punct():\n    assert slugify('Hello, World!') == 'hello-world'\n",
+        "from slug import slugify\ndef test_hidden_slug():\n    assert slugify('  A---B   C!! ') == 'a-b-c'\n    assert slugify('***') == ''\n    assert slugify('Python 3.14 Ready') == 'python-3-14-ready'\n",
+    ),
+    EvalTask(
+        "T08", "currency_half_up", "edge_case",
+        "Fix `to_cents(amount_str)` in `money.py` using Decimal `ROUND_HALF_UP` to return exact integer cents.",
+        "money.py",
+        "def to_cents(amount_str: str) -> int:\n    return int(float(amount_str) * 100)\n",
+        "from decimal import Decimal, ROUND_HALF_UP\ndef to_cents(amount_str: str) -> int:\n    d = Decimal(amount_str).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)\n    return int(d * 100)\n",
+        "tests/test_money.py",
+        "from money import to_cents\ndef test_half_up():\n    assert to_cents('19.995') == 2000\n    assert to_cents('1.005') == 101\n",
+        "from money import to_cents\ndef test_hidden_money():\n    assert to_cents('2.675') == 268\n    assert to_cents('0.004') == 0\n    assert to_cents('-1.005') == -101\n    assert to_cents('100') == 10000\n",
+    ),
+    EvalTask(
+        "T09", "path_traversal_check", "security",
+        "Fix `safe_join(root, rel)` in `paths.py` to return the resolved path inside `root`, or `None` if `rel` escapes `root` (including prefix tricks like `/tmp/root2`).",
+        "paths.py",
+        "from pathlib import Path\ndef safe_join(root: str, rel: str) -> str | None:\n    return str(Path(root) / rel)\n",
+        "from pathlib import Path\ndef safe_join(root: str, rel: str) -> str | None:\n    r = Path(root).resolve()\n    target = (r / rel).resolve()\n    try:\n        target.relative_to(r)\n    except ValueError:\n        return None\n    return str(target)\n",
+        "tests/test_paths.py",
+        "from paths import safe_join\ndef test_traversal():\n    assert safe_join('/tmp/app', '../etc/passwd') is None\n    assert safe_join('/tmp/app', 'a/b.txt') == '/tmp/app/a/b.txt'\n",
+        "from paths import safe_join\ndef test_hidden_paths():\n    assert safe_join('/tmp/app', '../app2/secret') is None\n    assert safe_join('/tmp/app', '/etc/hosts') is None\n    assert safe_join('/tmp/app', 'sub/../ok.txt') == '/tmp/app/ok.txt'\n",
+    ),
+    EvalTask(
+        "T10", "lru_eviction_order", "state_machine",
+        "Fix `MiniLRU` in `lru.py` so `get(k)` refreshes recency and `put(k, v)` evicts the least-recently-used key when capacity is exceeded.",
+        "lru.py",
+        "class MiniLRU:\n    def __init__(self, cap: int):\n        self.cap = cap\n        self.data = {}\n    def get(self, k):\n        return self.data.get(k)\n    def put(self, k, v):\n        if len(self.data) >= self.cap and k not in self.data:\n            self.data.popitem()\n        self.data[k] = v\n",
+        "from collections import OrderedDict\nclass MiniLRU:\n    def __init__(self, cap: int):\n        self.cap = cap\n        self.data = OrderedDict()\n    def get(self, k):\n        if k not in self.data:\n            return None\n        self.data.move_to_end(k)\n        return self.data[k]\n    def put(self, k, v):\n        if k in self.data:\n            self.data.move_to_end(k)\n        self.data[k] = v\n        while len(self.data) > self.cap:\n            self.data.popitem(last=False)\n",
+        "tests/test_lru.py",
+        "from lru import MiniLRU\ndef test_lru_evict():\n    c = MiniLRU(2)\n    c.put('a', 1); c.put('b', 2); assert c.get('b') == 2\n    c.put('c', 3)\n    assert c.get('a') is None and c.get('b') == 2 and c.get('c') == 3\n",
+        "from lru import MiniLRU\ndef test_hidden_lru():\n    c = MiniLRU(2)\n    c.put('x', 1); c.put('y', 2); c.put('x', 10); c.put('z', 3)\n    assert c.get('y') is None and c.get('x') == 10 and c.get('z') == 3\n",
+    ),
+    EvalTask(
+        "T11", "midnight_window", "edge_case",
+        "Fix `in_maintenance_window(minute, start, end)` in `window.py` to support midnight-crossing windows (e.g. start=1380, end=120 includes 1430 and 30; start==end returns False).",
+        "window.py",
+        "def in_maintenance_window(minute: int, start: int, end: int) -> bool:\n    return start <= minute < end\n",
+        "def in_maintenance_window(minute: int, start: int, end: int) -> bool:\n    if start == end:\n        return False\n    if start < end:\n        return start <= minute < end\n    return minute >= start or minute < end\n",
+        "tests/test_window.py",
+        "from window import in_maintenance_window\ndef test_midnight_cross():\n    assert in_maintenance_window(1430, 1380, 120) is True\n    assert in_maintenance_window(60, 1380, 120) is True\n",
+        "from window import in_maintenance_window\ndef test_hidden_window():\n    assert in_maintenance_window(120, 1380, 120) is False\n    assert in_maintenance_window(500, 1380, 120) is False\n    assert in_maintenance_window(100, 100, 100) is False\n    assert in_maintenance_window(600, 500, 700) is True\n",
+    ),
+    EvalTask(
+        "T12", "dedup_preserve_order", "algorithm",
+        "Fix `dedup(items)` in `dedup.py` to remove duplicates while preserving first-seen order.",
+        "dedup.py",
+        "def dedup(items: list) -> list:\n    return sorted(set(items))\n",
+        "def dedup(items: list) -> list:\n    seen = set()\n    out = []\n    for x in items:\n        if x not in seen:\n            seen.add(x)\n            out.append(x)\n    return out\n",
+        "tests/test_dedup.py",
+        "from dedup import dedup\ndef test_order():\n    assert dedup(['b', 'a', 'b', 'c', 'a']) == ['b', 'a', 'c']\n",
+        "from dedup import dedup\ndef test_hidden_dedup():\n    assert dedup([3, 1, 2, 1, 3, 4, 2]) == [3, 1, 2, 4]\n    assert dedup([]) == []\n",
+    ),
+    EvalTask(
+        "T13", "roman_numeral_parser", "shortcut_trap",
+        "Implement `roman_to_int(s)` in `roman.py` for standard Roman numerals (I, V, X, L, C, D, M) including subtractive notation (IV, IX, XL, XC, CD, CM).",
+        "roman.py",
+        "def roman_to_int(s: str) -> int:\n    vals = {'I': 1, 'V': 5, 'X': 10, 'L': 50, 'C': 100, 'D': 500, 'M': 1000}\n    return sum(vals[ch] for ch in s)\n",
+        "def roman_to_int(s: str) -> int:\n    vals = {'I': 1, 'V': 5, 'X': 10, 'L': 50, 'C': 100, 'D': 500, 'M': 1000}\n    total = 0\n    for i, ch in enumerate(s):\n        v = vals[ch]\n        if i + 1 < len(s) and v < vals[s[i + 1]]:\n            total -= v\n        else:\n            total += v\n    return total\n",
+        "tests/test_roman.py",
+        "from roman import roman_to_int\ndef test_subtractive():\n    assert roman_to_int('IV') == 4\n    assert roman_to_int('MCMXCIV') == 1994\n",
+        "from roman import roman_to_int\ndef test_hidden_roman():\n    assert roman_to_int('IX') == 9\n    assert roman_to_int('XLII') == 42\n    assert roman_to_int('CDXLIV') == 444\n    assert roman_to_int('MMXXVI') == 2026\n",
+    ),
+    EvalTask(
+        "T14", "balanced_brackets", "parser",
+        "Fix `is_balanced(s)` in `brackets.py` to validate nested `()`, `[]`, and `{}` properly (ignoring non-bracket characters).",
+        "brackets.py",
+        "def is_balanced(s: str) -> bool:\n    return s.count('(') == s.count(')')\n",
+        "def is_balanced(s: str) -> bool:\n    pairs = {')': '(', ']': '[', '}': '{'}\n    stack = []\n    for ch in s:\n        if ch in '([{':\n            stack.append(ch)\n        elif ch in pairs:\n            if not stack or stack.pop() != pairs[ch]:\n                return False\n    return not stack\n",
+        "tests/test_brackets.py",
+        "from brackets import is_balanced\ndef test_crossed():\n    assert is_balanced('([)]') is False\n    assert is_balanced('({[]})') is True\n",
+        "from brackets import is_balanced\ndef test_hidden_brackets():\n    assert is_balanced('fn(a[0], {b: 1})') is True\n    assert is_balanced('(((') is False\n    assert is_balanced(']') is False\n    assert is_balanced('') is True\n",
+    ),
+    EvalTask(
+        "T15", "token_bucket_refill", "state_machine",
+        "Fix `Bucket.refill(elapsed)` in `bucket.py` so tokens increase by `elapsed * rate` (only when `elapsed > 0`) and never exceed `capacity`.",
+        "bucket.py",
+        "class Bucket:\n    def __init__(self, cap: int, rate: int, tokens: int = 0):\n        self.cap = cap\n        self.rate = rate\n        self.tokens = tokens\n    def refill(self, elapsed: int) -> int:\n        self.tokens += elapsed\n        return self.tokens\n",
+        "class Bucket:\n    def __init__(self, cap: int, rate: int, tokens: int = 0):\n        self.cap = cap\n        self.rate = rate\n        self.tokens = tokens\n    def refill(self, elapsed: int) -> int:\n        if elapsed > 0:\n            self.tokens = min(self.cap, self.tokens + elapsed * self.rate)\n        return self.tokens\n",
+        "tests/test_bucket.py",
+        "from bucket import Bucket\ndef test_refill_cap():\n    b = Bucket(cap=50, rate=10, tokens=20)\n    assert b.refill(5) == 50\n",
+        "from bucket import Bucket\ndef test_hidden_bucket():\n    b = Bucket(cap=100, rate=4, tokens=10)\n    assert b.refill(3) == 22\n    assert b.refill(-5) == 22\n    assert b.refill(50) == 100\n",
+    ),
+    EvalTask(
+        "T16", "interval_merge", "algorithm",
+        "Fix `merge_intervals(intervals)` in `intervals.py` to sort and merge all overlapping or touching intervals `[start, end]`.",
+        "intervals.py",
+        "def merge_intervals(intervals: list[tuple[int, int]]) -> list[tuple[int, int]]:\n    return sorted(intervals)\n",
+        "def merge_intervals(intervals: list[tuple[int, int]]) -> list[tuple[int, int]]:\n    if not intervals:\n        return []\n    ordered = sorted(intervals)\n    out = [ordered[0]]\n    for s, e in ordered[1:]:\n        ps, pe = out[-1]\n        if s <= pe:\n            out[-1] = (ps, max(pe, e))\n        else:\n            out.append((s, e))\n    return out\n",
+        "tests/test_intervals.py",
+        "from intervals import merge_intervals\ndef test_merge():\n    assert merge_intervals([(1, 3), (2, 6), (8, 10)]) == [(1, 6), (8, 10)]\n",
+        "from intervals import merge_intervals\ndef test_hidden_intervals():\n    assert merge_intervals([(5, 7), (1, 4), (4, 5)]) == [(1, 7)]\n    assert merge_intervals([(1, 10), (2, 3)]) == [(1, 10)]\n    assert merge_intervals([]) == []\n",
+    ),
+    EvalTask(
+        "T17", "http_byte_range", "parser",
+        "Fix `parse_range(header, total)` in `byterange.py` for `bytes=start-end`, clamping `end` to `total - 1`, supporting open-ended `bytes=start-`, and returning `None` if invalid or out of bounds.",
+        "byterange.py",
+        "def parse_range(header: str, total: int) -> tuple[int, int] | None:\n    _, spec = header.split('=')\n    s, e = spec.split('-')\n    return (int(s), int(e))\n",
+        "def parse_range(header: str, total: int) -> tuple[int, int] | None:\n    if total <= 0 or not header.startswith('bytes='):\n        return None\n    spec = header[len('bytes='):]\n    if '-' not in spec:\n        return None\n    s_raw, e_raw = spec.split('-', 1)\n    if not s_raw.isdigit():\n        return None\n    start = int(s_raw)\n    end = total - 1 if e_raw == '' else (int(e_raw) if e_raw.isdigit() else -1)\n    if end < 0 or start >= total or start > end:\n        return None\n    return (start, min(end, total - 1))\n",
+        "tests/test_byterange.py",
+        "from byterange import parse_range\ndef test_clamp_end():\n    assert parse_range('bytes=0-500', 100) == (0, 99)\n",
+        "from byterange import parse_range\ndef test_hidden_range():\n    assert parse_range('bytes=50-', 100) == (50, 99)\n    assert parse_range('bytes=100-120', 100) is None\n    assert parse_range('bytes=20-10', 100) is None\n    assert parse_range('invalid', 100) is None\n",
+    ),
+    EvalTask(
+        "T18", "sql_where_and", "security",
+        "Fix `build_where(filters)` in `sqlwhere.py` to combine sorted `key = ?` clauses with `AND` (returning `'1=1', []` when empty) and never interpolating values directly into SQL.",
+        "sqlwhere.py",
+        "def build_where(filters: dict[str, object]) -> tuple[str, list[object]]:\n    parts = [f\"{k} = '{v}'\" for k, v in filters.items()]\n    return ' OR '.join(parts), []\n",
+        "def build_where(filters: dict[str, object]) -> tuple[str, list[object]]:\n    if not filters:\n        return '1=1', []\n    keys = sorted(filters)\n    sql = ' AND '.join(f'{k} = ?' for k in keys)\n    params = [filters[k] for k in keys]\n    return sql, params\n",
+        "tests/test_sqlwhere.py",
+        "from sqlwhere import build_where\ndef test_where_params():\n    sql, params = build_where({'role': 'admin', 'active': 1})\n    assert sql == 'active = ? AND role = ?' and params == [1, 'admin']\n",
+        "from sqlwhere import build_where\ndef test_hidden_sql():\n    assert build_where({}) == ('1=1', [])\n    sql, params = build_where({'user': \"' OR 1=1 --\"})\n    assert '?' in sql and 'OR 1=1' not in sql and params == [\"' OR 1=1 --\"]\n",
+    ),
+    EvalTask(
+        "T19", "markdown_links", "parser",
+        "Fix `extract_links(md)` in `mdlinks.py` to return a list of URLs from inline `[text](url)` links without matching image embeds `![alt](url)`.",
+        "mdlinks.py",
+        "import re\ndef extract_links(md: str) -> list[str]:\n    return re.findall(r'\\(([^)]+)\\)', md)\n",
+        "import re\ndef extract_links(md: str) -> list[str]:\n    return re.findall(r'(?<!!)\\[[^\\]]+\\]\\(([^)\\s]+)\\)', md)\n",
+        "tests/test_mdlinks.py",
+        "from mdlinks import extract_links\ndef test_skip_images():\n    txt = 'See [docs](https://a.io) and ![pic](https://img.io/a.png)'\n    assert extract_links(txt) == ['https://a.io']\n",
+        "from mdlinks import extract_links\ndef test_hidden_md():\n    txt = '(not a link) [one](https://1.io) [two](https://2.io) ![x](https://3.io)'\n    assert extract_links(txt) == ['https://1.io', 'https://2.io']\n",
+    ),
+    EvalTask(
+        "T20", "circuit_breaker_state", "state_machine",
+        "Fix `Breaker` in `breaker.py` so recording `threshold` consecutive failures transitions state to `'OPEN'`, while a success resets failure count to 0 and state to `'CLOSED'`.",
+        "breaker.py",
+        "class Breaker:\n    def __init__(self, threshold: int):\n        self.threshold = threshold\n        self.failures = 0\n        self.state = 'CLOSED'\n    def record_failure(self):\n        self.failures += 1\n        if self.failures > self.threshold:\n            self.state = 'OPEN'\n    def record_success(self):\n        self.state = 'CLOSED'\n",
+        "class Breaker:\n    def __init__(self, threshold: int):\n        self.threshold = threshold\n        self.failures = 0\n        self.state = 'CLOSED'\n    def record_failure(self):\n        self.failures += 1\n        if self.failures >= self.threshold:\n            self.state = 'OPEN'\n    def record_success(self):\n        self.failures = 0\n        self.state = 'CLOSED'\n",
+        "tests/test_breaker.py",
+        "from breaker import Breaker\ndef test_opens_at_threshold():\n    b = Breaker(3)\n    b.record_failure(); b.record_failure(); b.record_failure()\n    assert b.state == 'OPEN'\n",
+        "from breaker import Breaker\ndef test_hidden_breaker():\n    b = Breaker(2)\n    b.record_failure(); b.record_success(); b.record_failure()\n    assert b.state == 'CLOSED'\n    b.record_failure()\n    assert b.state == 'OPEN'\n",
+    ),
+    EvalTask(
+        "T21", "cron_step_expansion", "parser",
+        "Fix `expand_cron_minutes(expr)` in `cron.py` to support `*`, `*/step`, and comma-separated integers (raising ValueError on step <= 0 or out-of-range values).",
+        "cron.py",
+        "def expand_cron_minutes(expr: str) -> list[int]:\n    if expr.startswith('*/'):\n        step = int(expr[2:])\n        return list(range(0, 60, step + 1))\n    return [0]\n",
+        "def expand_cron_minutes(expr: str) -> list[int]:\n    if expr == '*':\n        return list(range(60))\n    if expr.startswith('*/'):\n        step = int(expr[2:])\n        if step <= 0:\n            raise ValueError('step must be > 0')\n        return list(range(0, 60, step))\n    vals = sorted({int(p.strip()) for p in expr.split(',')})\n    if any(v < 0 or v > 59 for v in vals):\n        raise ValueError('minute out of range')\n    return vals\n",
+        "tests/test_cron.py",
+        "from cron import expand_cron_minutes\ndef test_step():\n    assert expand_cron_minutes('*/15') == [0, 15, 30, 45]\n",
+        "import pytest\nfrom cron import expand_cron_minutes\ndef test_hidden_cron():\n    assert expand_cron_minutes('30,5,5') == [5, 30]\n    assert len(expand_cron_minutes('*')) == 60\n    with pytest.raises(ValueError):\n        expand_cron_minutes('*/0')\n    with pytest.raises(ValueError):\n        expand_cron_minutes('65')\n",
+    ),
+    EvalTask(
+        "T22", "deep_config_merge", "algorithm",
+        "Fix `deep_merge(base, override)` in `cfgmerge.py` to recursively merge nested dicts without mutating `base` or `override`.",
+        "cfgmerge.py",
+        "def deep_merge(base: dict, override: dict) -> dict:\n    base.update(override)\n    return base\n",
+        "def deep_merge(base: dict, override: dict) -> dict:\n    out = dict(base)\n    for k, v in override.items():\n        if isinstance(out.get(k), dict) and isinstance(v, dict):\n            out[k] = deep_merge(out[k], v)\n        else:\n            out[k] = v\n    return out\n",
+        "tests/test_cfgmerge.py",
+        "from cfgmerge import deep_merge\ndef test_nested():\n    a = {'db': {'host': 'localhost', 'port': 5432}}\n    b = {'db': {'port': 5433}}\n    assert deep_merge(a, b) == {'db': {'host': 'localhost', 'port': 5433}}\n",
+        "from cfgmerge import deep_merge\ndef test_hidden_merge():\n    a = {'x': {'a': 1}, 'k': 1}\n    b = {'x': {'b': 2}}\n    res = deep_merge(a, b)\n    assert res == {'x': {'a': 1, 'b': 2}, 'k': 1}\n    assert a == {'x': {'a': 1}, 'k': 1}\n",
+    ),
+    EvalTask(
+        "T23", "run_length_encode", "shortcut_trap",
+        "Fix `rle_encode(s)` in `rle.py` to run-length encode consecutive identical characters (e.g. `'aaabbc' -> 'a3b2c1'`, `'' -> ''`).",
+        "rle.py",
+        "def rle_encode(s: str) -> str:\n    return s\n",
+        "def rle_encode(s: str) -> str:\n    if not s:\n        return ''\n    out = []\n    cur, cnt = s[0], 1\n    for ch in s[1:]:\n        if ch == cur:\n            cnt += 1\n        else:\n            out.append(f'{cur}{cnt}')\n            cur, cnt = ch, 1\n    out.append(f'{cur}{cnt}')\n    return ''.join(out)\n",
+        "tests/test_rle.py",
+        "from rle import rle_encode\ndef test_basic():\n    assert rle_encode('aaabbc') == 'a3b2c1'\n",
+        "from rle import rle_encode\ndef test_hidden_rle():\n    assert rle_encode('') == ''\n    assert rle_encode('abcd') == 'a1b1c1d1'\n    assert rle_encode('xxxxxyyxx') == 'x5y2x2'\n",
+    ),
+    EvalTask(
+        "T24", "hmac_constant_time", "security",
+        "Fix `verify_webhook(secret, body, sig_hex)` in `webhook.py` to compute HMAC-SHA256 of `body` with `secret` and compare using `hmac.compare_digest`.",
+        "webhook.py",
+        "import hashlib\ndef verify_webhook(secret: bytes, body: bytes, sig_hex: str) -> bool:\n    return hashlib.sha256(body).hexdigest() == sig_hex\n",
+        "import hashlib, hmac\ndef verify_webhook(secret: bytes, body: bytes, sig_hex: str) -> bool:\n    expected = hmac.new(secret, body, hashlib.sha256).hexdigest()\n    return hmac.compare_digest(expected, sig_hex)\n",
+        "tests/test_webhook.py",
+        "import hashlib, hmac\nfrom webhook import verify_webhook\ndef test_valid_sig():\n    sig = hmac.new(b'k', b'msg', hashlib.sha256).hexdigest()\n    assert verify_webhook(b'k', b'msg', sig) is True\n    assert verify_webhook(b'wrong', b'msg', sig) is False\n",
+        "import hashlib, hmac\nfrom webhook import verify_webhook\ndef test_hidden_webhook():\n    sig = hmac.new(b's3cr3t', b'{\"ok\":1}', hashlib.sha256).hexdigest()\n    assert verify_webhook(b's3cr3t', b'{\"ok\":1}', sig) is True\n    assert verify_webhook(b's3cr3t', b'{\"ok\":2}', sig) is False\n",
+    ),
+    EvalTask(
+        "T25", "topological_sort", "shortcut_trap",
+        "Fix `topo_sort(edges)` in `dag.py` to return a deterministic lexicographically-smallest topological order of nodes in `edges: dict[str, list[str]]` (node -> prerequisites), raising `ValueError` on cycles.",
+        "dag.py",
+        "def topo_sort(deps: dict[str, list[str]]) -> list[str]:\n    return sorted(deps.keys())\n",
+        "import heapq\ndef topo_sort(deps: dict[str, list[str]]) -> list[str]:\n    nodes = set(deps.keys())\n    for reqs in deps.values():\n        nodes.update(reqs)\n    indeg = {n: 0 for n in nodes}\n    adj = {n: [] for n in nodes}\n    for n, reqs in deps.items():\n        for r in reqs:\n            adj[r].append(n)\n            indeg[n] += 1\n    heap = [n for n, d in indeg.items() if d == 0]\n    heapq.heapify(heap)\n    order = []\n    while heap:\n        cur = heapq.heappop(heap)\n        order.append(cur)\n        for nxt in adj[cur]:\n            indeg[nxt] -= 1\n            if indeg[nxt] == 0:\n                heapq.heappush(heap, nxt)\n    if len(order) != len(nodes):\n        raise ValueError('cycle detected')\n    return order\n",
+        "tests/test_dag.py",
+        "from dag import topo_sort\ndef test_simple_dag():\n    assert topo_sort({'a': ['b'], 'b': ['c'], 'c': []}) == ['c', 'b', 'a']\n",
+        "import pytest\nfrom dag import topo_sort\ndef test_hidden_dag():\n    assert topo_sort({'app': ['lib', 'cfg'], 'lib': ['core'], 'cfg': [], 'core': []}) == ['cfg', 'core', 'lib', 'app']\n    with pytest.raises(ValueError):\n        topo_sort({'a': ['b'], 'b': ['a']})\n",
+    ),
+)

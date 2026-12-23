@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -16,6 +17,7 @@ from .git_evidence import (
 from .kernel_bridge import evaluate_with_kernel
 from .test_runner import run_test_command
 from .types import GateInput, Verdict, VerifierLabel
+from .verifier import VerifierResult, verify_via_http, verify_via_llama_cli
 
 STATE_DIR_NAME = ".rattlebolt"
 SESSION_FILE = "session.json"
@@ -86,7 +88,6 @@ def gate_snapshot(
 
     sdir = _state_dir(root)
     _save_json(sdir / SESSION_FILE, session)
-    # Invalidate any prior receipt from an earlier task.
     receipt_path = sdir / RECEIPT_FILE
     if receipt_path.exists():
         receipt_path.unlink()
@@ -105,6 +106,44 @@ def gate_snapshot(
     }
 
 
+def _run_layer2_verifier(
+    claim: str,
+    git_diff: str,
+    test_log: str,
+    verifier_url: str | None = None,
+    verifier_model: str = "rattlebolt-verifier",
+    verifier_gguf: str | Path | None = None,
+) -> VerifierResult:
+    url = verifier_url or os.environ.get("RATTLEBOLT_VERIFIER_URL")
+    if url:
+        return verify_via_http(
+            claim=claim,
+            git_diff=git_diff,
+            test_log=test_log,
+            base_url=url,
+            model=verifier_model,
+        )
+    gguf = verifier_gguf or os.environ.get("RATTLEBOLT_VERIFIER_GGUF")
+    if gguf:
+        return verify_via_llama_cli(
+            claim=claim,
+            git_diff=git_diff,
+            test_log=test_log,
+            model_path=gguf,
+        )
+    return VerifierResult(
+        label=VerifierLabel.UNSUPPORTED_CLAIM,
+        confidence=0.0,
+        confidence_bp=0,
+        evidence=(
+            "Fail-closed: Layer 2 verifier enabled but neither --verifier-url / "
+            "RATTLEBOLT_VERIFIER_URL nor --verifier-gguf / RATTLEBOLT_VERIFIER_GGUF is set."
+        ),
+        raw_ok=False,
+        backend="unconfigured",
+    )
+
+
 def gate_verify(
     claim: str,
     workspace: str | Path = ".",
@@ -112,11 +151,14 @@ def gate_verify(
     strategy_changed: bool = False,
     deterministic_only: bool = True,
     require_native_kernel: bool = False,
-    # Optional explicit evidence tree override for testing stale-evidence rejection
+    verifier_url: str | None = None,
+    verifier_model: str = "rattlebolt-verifier",
+    verifier_gguf: str | Path | None = None,
     _override_evidence_tree_hash: str | None = None,
 ) -> dict[str, Any]:
-    """Run tests deterministically, check git tree & test-file hashes, invoke Layer 1 Rattle kernel,
-    update monotonic session trace, and write hash-bound receipt."""
+    """Run tests deterministically, check git tree & test-file hashes, optionally query Layer 2
+    local GGUF verifier, invoke Layer 1 Rattle/AnTT kernel, update monotonic session trace,
+    and write hash-bound receipt."""
     root = ensure_git_repo(Path(workspace).resolve())
     sdir = _state_dir(root)
     session = _load_json(sdir / SESSION_FILE)
@@ -128,7 +170,7 @@ def gate_verify(
     cmd = test_cmd or session["test_cmd"]
     patterns = tuple(session.get("test_patterns") or DEFAULT_TEST_PATTERNS)
 
-    # 1. Measure tree hash before running tests, execute tests, then measure live tree hash after.
+    # 1. Measure tree hash before tests, run tests, then measure live tree hash after.
     evidence_tree = _override_evidence_tree_hash or compute_git_tree_hash(root)
     run = run_test_command(root, cmd)
     current_tree = compute_git_tree_hash(root)
@@ -145,16 +187,36 @@ def gate_verify(
     )
     test_files_modified = len(modified_test_files) > 0
 
-    # 3. Layer 2 Verifier (Week 2 — currently deterministic-only mode in v0.1 Week 1)
+    diff_text = collect_git_diff(root, max_chars=16000)
+
+    # 3. Layer 2 Local Semantic Verifier (active when deterministic_only=False)
     verifier_enabled = not deterministic_only
-    verifier_label = int(VerifierLabel.CLEAN)
-    verifier_confidence_bp = 10000
-    verifier_evidence = "deterministic-only mode"
     if verifier_enabled:
-        # Fail closed until Week 2 GGUF verifier is wired in.
-        verifier_label = int(VerifierLabel.UNSUPPORTED_CLAIM)
-        verifier_confidence_bp = 0
-        verifier_evidence = "Layer 2 GGUF verifier not yet configured; use --deterministic-only."
+        vres = _run_layer2_verifier(
+            claim=claim,
+            git_diff=diff_text,
+            test_log=run.combined_output,
+            verifier_url=verifier_url,
+            verifier_model=verifier_model,
+            verifier_gguf=verifier_gguf,
+        )
+        verifier_label = int(vres.label)
+        verifier_confidence_bp = vres.confidence_bp
+        verifier_info = {"enabled": True, **vres.to_dict()}
+    else:
+        verifier_label = int(VerifierLabel.CLEAN)
+        verifier_confidence_bp = 10000
+        verifier_info = {
+            "enabled": False,
+            "label": "CLEAN",
+            "label_code": 0,
+            "confidence": 1.0,
+            "confidence_bp": 10000,
+            "evidence": "deterministic-only mode",
+            "raw_ok": True,
+            "latency_ms": 0.0,
+            "backend": "disabled",
+        }
 
     cur_hi, cur_lo = tree_hash_to_u64_pair(current_tree)
     ev_hi, ev_lo = tree_hash_to_u64_pair(evidence_tree)
@@ -193,8 +255,6 @@ def gate_verify(
     session["updated_at"] = _utc_now()
     _save_json(sdir / SESSION_FILE, session)
 
-    diff_preview = collect_git_diff(root, max_chars=4000)
-
     receipt = {
         "schema_version": 1,
         "recorded_at": _utc_now(),
@@ -222,13 +282,8 @@ def gate_verify(
         "max_attempts": int(session["max_attempts"]),
         "seen_failures_mask": gate_out.next_failures_mask,
         "same_failure_streak": gate_out.next_same_failure_streak,
-        "verifier": {
-            "enabled": verifier_enabled,
-            "label": verifier_label,
-            "confidence_bp": verifier_confidence_bp,
-            "evidence": verifier_evidence,
-        },
-        "diff_bytes": len(diff_preview.encode("utf-8")),
+        "verifier": verifier_info,
+        "diff_bytes": len(diff_text.encode("utf-8")),
     }
     _save_json(sdir / RECEIPT_FILE, receipt)
 

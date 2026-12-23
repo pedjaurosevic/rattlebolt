@@ -31,7 +31,8 @@ TOOLS: list[dict[str, Any]] = [
         "name": "gate_verify",
         "description": (
             "Run test_cmd deterministically, verify git tree & test-file integrity, "
-            "evaluate transition via formally verified Rattle/AnTT kernel, and write hash-bound receipt."
+            "optionally query local Layer 2 verifier, evaluate transition via formally verified "
+            "Rattle/AnTT kernel, and write hash-bound receipt."
         ),
         "inputSchema": {
             "type": "object",
@@ -74,12 +75,16 @@ def _error_response(req_id: Any, code: int, message: str) -> dict[str, Any]:
     return {"jsonrpc": "2.0", "id": req_id, "error": {"code": code, "message": message}}
 
 
-def handle_request(req: dict[str, Any], default_deterministic_only: bool = True) -> dict[str, Any] | None:
+def handle_request(
+    req: dict[str, Any],
+    default_deterministic_only: bool = True,
+    verifier_url: str | None = None,
+    verifier_gguf: str | None = None,
+) -> dict[str, Any] | None:
     method = req.get("method")
     req_id = req.get("id")
     params = req.get("params") or {}
 
-    # Notifications have no id and require no response.
     if req_id is None and method and method.startswith("notifications/"):
         return None
 
@@ -118,6 +123,8 @@ def handle_request(req: dict[str, Any], default_deterministic_only: bool = True)
                     test_cmd=args.get("test_cmd"),
                     strategy_changed=bool(args.get("strategy_changed", False)),
                     deterministic_only=bool(args.get("deterministic_only", default_deterministic_only)),
+                    verifier_url=verifier_url,
+                    verifier_gguf=verifier_gguf,
                 )
             elif name == "gate_status":
                 out = gate_status(workspace=args.get("workspace", "."))
@@ -145,7 +152,11 @@ def handle_request(req: dict[str, Any], default_deterministic_only: bool = True)
     return _error_response(req_id, -32601, f"Method not found: {method}")
 
 
-def serve_stdio(deterministic_only: bool = True) -> int:
+def serve_stdio(
+    deterministic_only: bool = True,
+    verifier_url: str | None = None,
+    verifier_gguf: str | None = None,
+) -> int:
     for raw in sys.stdin:
         line = raw.strip()
         if not line:
@@ -155,7 +166,12 @@ def serve_stdio(deterministic_only: bool = True) -> int:
         except json.JSONDecodeError as exc:
             _write_message(_error_response(None, -32700, f"Parse error: {exc}"))
             continue
-        resp = handle_request(req, default_deterministic_only=deterministic_only)
+        resp = handle_request(
+            req,
+            default_deterministic_only=deterministic_only,
+            verifier_url=verifier_url,
+            verifier_gguf=verifier_gguf,
+        )
         if resp is not None:
             _write_message(resp)
     return 0
