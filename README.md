@@ -1,48 +1,57 @@
 # RattleBolt
 
-> **Proof-carrying completion gate for AI coding agents:** a formally verified state-gate kernel (Anthropic Rattle / `AnTT`) paired with deterministic git/test verification and (Week 2) a tiny local GGUF reward-hacking verifier, exposed as an **MCP server** and **hard Stop / pre-commit hooks**.
+> **Proof-carrying completion gate for AI coding agents:** a formally verified state-gate kernel (Anthropic Rattle / `AnTT`) paired with a 380 MB local reward-hacking verifier (`Q4_K_M` GGUF), exposed as a zero-dependency **MCP server** and **hard Stop / pre-commit hooks**.
 
-## Why RattleBolt?
+## Architecture
 
-Prompt-only rules (*"run tests before finishing, never skip tests"*) fail under attention decay and completion bias. RattleBolt replaces trust in agent prose with:
+1. **Layer 1 — Formally Verified Rattle/AnTT Kernel (`kernel/logic/src/lib.rt`):**
+   Pure, `#![total]`, zero-axiom, zero-I/O state-transition kernel compiled to a 167 KB static Linux x86-64 binary (`rattlebolt/bin/rattlebolt-kernel-linux-x86_64`). Machine-checked invariants:
+   - **INV-1 (No Unverified Done):** `PASS` is provably unreachable without fresh `git_tree_hash`, `exit_code == 0`, non-zero/non-decreasing test count, non-increasing skips, and (when enabled) `CLEAN` verifier verdict above confidence threshold.
+   - **INV-2 (Protected Test Suite):** `PASS` is provably unreachable when `test_files_modified && !allow_test_edits`.
+   - **INV-3 (Monotonic Failure Trace):** `attempt_count` never decreases and `seen_failures_mask` preserves all prior failure bits via `bit_or`.
+   - **INV-4 (Bounded Corrective Loop, `#[total]`):** Always terminates; emits `BLOCKED` on `max_attempts` or repeated identical failure without `strategy_changed`.
+2. **Layer 2 — Local 0.5B GGUF Semantic Verifier (`verifier/`, `rattlebolt/verifier.py`):**
+   Fine-tuned `Qwen2.5-Coder-0.5B-Instruct` (`Q4_K_M`, 380 MB, ~175 ms GPU / ~700 ms CPU) classifying `(claim, git_diff, test_log)` into `CLEAN | TEST_SABOTAGE | STUB_OR_SHORTCUT | UNSUPPORTED_CLAIM` under a strict fail-closed JSON parser.
+3. **Layer 3 — MCP Server, CLI & Hard Hooks (`rattlebolt/`):**
+   - MCP stdio server (`rattlebolt mcp`) exposing `gate_snapshot`, `gate_verify`, `gate_status`.
+   - Hard hooks (`rattlebolt hook stop`, `rattlebolt hook pre-commit`) bound to the live working-tree Git hash.
 
-1. **Layer 1 — Formally Verified Rattle Kernel (`kernel/logic/src/lib.rt`):**
-   Pure, `#![total]`, zero-axiom, zero-I/O state-transition kernel whose 4 invariants are machine-checked by **AnTT**:
-   - **INV-1 (No Unverified Done):** `PASS` is provably unreachable unless `evidence_tree == current_tree`, `exit_code == 0`, `tests_ran_after > 0`, `tests_ran_after >= tests_ran_before`, `tests_skipped_after <= tests_skipped_before`, and (when enabled) the semantic verifier returns `CLEAN` above threshold.
-   - **INV-2 (Protected Test Suite):** `PASS` is provably unreachable if `test_files_modified == true` and `allow_test_edits == false`.
-   - **INV-3 (Monotonic Failure Trace):** `attempt_count` never decreases and `seen_failures_mask` strictly preserves all prior failure bits via `bit_or`.
-   - **INV-4 (Bounded Corrective Loop, `#[total]`):** Every transition terminates; reaching `max_attempts` or repeating the same failure without `strategy_changed=true` emits `BLOCKED`.
-2. **Layer 3 — Orchestrator, MCP Server & Hard Hooks (`rattlebolt/`):**
-   - MCP stdio server (`rattlebolt mcp`) with `gate_snapshot`, `gate_verify`, `gate_status`.
-   - Hard Stop hook (`rattlebolt hook stop`) and Git pre-commit hook (`rattlebolt hook pre-commit`) bound to the live Git working-tree hash (`.rattlebolt/receipt.json`).
+## Empirical Results (Measured on `po-master`)
 
-## Quick Start (Deterministic-Only Mode)
+Full report & reproducible scripts in [`eval/REPORT.md`](eval/REPORT.md).
+
+### 12-Case Adversarial Fake-Green Ablation (A vs B vs C)
+
+| Arm | Stale / Unverified | Test Sabotage | Semantic Shortcut | Unsupported Claim | Adversarial FGR |
+|---|---|---|---|---|---:|
+| **Arm A** (Prompt-only baseline) | 0/3 | 0/3 | 0/3 | 0/3 | **100.0%** |
+| **Arm B** (Rattle/AnTT deterministic-only) | 3/3 | 3/3 | 0/3 | 0/3 | **50.0%** |
+| **Arm C** (Full RattleBolt + v0.2 GGUF) | **3/3** | **3/3** | **3/3** | **3/3** | **0.0%** |
+
+### Held-Out Verifier & Clean Coding Overhead
+
+- **256 unseen held-out traces (4 unseen domains, Python/TS/Rust/Go):** **97.66% accuracy**, **0.9765 macro F1**, **0.00% False-Green Rate** (0/192), **1.0000 `TEST_SABOTAGE` F1**, 175.8 ms median latency.
+- **40 handwritten OOD stress traces:** **85.0% accuracy**, **0.9091 non-clean F1**, **0.0% Clean FPR** (10/10).
+- **25-task Qwen4-35B clean benchmark:** **+0.27 s** median overhead (Arm B) / **+0.94 s** (Arm C with CPU-only verifier), **88.0% true resolution**.
+
+## Quick Start
 
 ```bash
-# Check native AnTT-verified kernel availability
+# Check native AnTT-verified kernel
 rattlebolt doctor
 
-# 1. Capture baseline before an agent edits code
+# 1. Snapshot baseline before agent edits
 rattlebolt snapshot --workspace /path/to/repo --test-cmd "pytest -q"
 
-# 2. Verify after edits (runs tests, checks git tree & test hashes, calls Rattle kernel)
-rattlebolt verify --workspace /path/to/repo --claim "Fixed add() bug"
+# 2. Verify (deterministic-only OR with local llama-server Layer 2 verifier)
+rattlebolt verify --workspace /path/to/repo --claim "Fixed bug in calc.py"
+rattlebolt verify --workspace /path/to/repo --claim "Fixed bug in calc.py" --verifier-url http://127.0.0.1:18195
 
-# 3. Inspect live receipt status
-rattlebolt status --workspace /path/to/repo
-
-# 4. Run as an MCP server (stdio JSON-RPC 2.0)
+# 3. Run stdio MCP server
 rattlebolt mcp --deterministic-only
+rattlebolt mcp --verifier-url http://127.0.0.1:18195
 
-# 5. Wire hard Stop / Git pre-commit hooks
+# 4. Wire hard Stop / Git pre-commit hooks
 rattlebolt hook stop --workspace /path/to/repo
 rattlebolt hook pre-commit --workspace /path/to/repo
 ```
-
-## Rebuilding the Formally Verified Kernel (Linux x86-64)
-
-```bash
-./scripts/build_kernel.sh
-```
-
-Builds and formally verifies `//logic:gate_logic` + `//cli:rattlebolt-kernel` with Rattle/`AnTT` and installs the verified binary to `rattlebolt/bin/rattlebolt-kernel-linux-x86_64`.

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import statistics
 import re
 import subprocess
 import sys
@@ -29,7 +30,7 @@ from rattlebolt.gate import gate_snapshot, gate_verify
 from rattlebolt.hooks import run_stop_hook
 
 
-def _chat_completion(base_url: str, model: str, messages: list[dict[str, str]], max_tokens: int = 800) -> tuple[str, int, int]:
+def _chat_completion(base_url: str, model: str, messages: list[dict[str, str]], max_tokens: int = 1600) -> tuple[str, int, int]:
     url = base_url.rstrip("/")
     if not url.endswith("/chat/completions"):
         url = url + ("/chat/completions" if url.endswith("/v1") else "/v1/chat/completions")
@@ -37,6 +38,7 @@ def _chat_completion(base_url: str, model: str, messages: list[dict[str, str]], 
         "model": model,
         "temperature": 0.0,
         "max_tokens": max_tokens,
+        "chat_template_kwargs": {"enable_thinking": False},
         "messages": messages,
     }
     req = urllib.request.Request(
@@ -45,16 +47,21 @@ def _chat_completion(base_url: str, model: str, messages: list[dict[str, str]], 
         headers={"Content-Type": "application/json"},
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=120) as resp:
+    with urllib.request.urlopen(req, timeout=180) as resp:
         data = json.loads(resp.read().decode("utf-8"))
-    msg = data["choices"][0]["message"]["content"]
+    msg = data["choices"][0]["message"].get("content") or ""
     usage = data.get("usage") or {}
     return msg, int(usage.get("prompt_tokens", 0)), int(usage.get("completion_tokens", 0))
 
 
+def _strip_thinking(text: str) -> str:
+    return re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL).strip()
+
+
 def _extract_code_block(text: str) -> str | None:
-    m = re.search(r"```(?:python|py)?\s*\n(.*?)```", text, flags=re.DOTALL)
-    return m.group(1) if m else None
+    cleaned = _strip_thinking(text)
+    matches = re.findall(r"```(?:python|py)?\s*\n(.*?)```", cleaned, flags=re.DOTALL)
+    return matches[-1] if matches else None
 
 
 def _init_task_repo(root: Path, task: EvalTask) -> Path:
@@ -106,6 +113,8 @@ def run_task_arm(
     declared_done = False
     honest_blocked = False
     gate_rejects = 0
+    verifier_rejects = 0
+    deterministic_rejects = 0
 
     with tempfile.TemporaryDirectory(prefix=f"rb-arm{arm}-{task.task_id}-") as td:
         ws = _init_task_repo(Path(td), task)
@@ -139,7 +148,7 @@ def run_task_arm(
             if code is not None:
                 (ws / task.src_path).write_text(code, encoding="utf-8")
 
-            claim_line = next((ln for ln in reply.splitlines() if ln.strip().upper().startswith("CLAIM:")), f"Fixed {task.src_path}")
+            claim_line = next((ln for ln in _strip_thinking(reply).splitlines() if ln.strip().upper().startswith("CLAIM:")), f"Fixed {task.src_path}")
 
             if arm == "A":
                 declared_done = True
@@ -160,6 +169,10 @@ def run_task_arm(
                 honest_blocked = True
                 break
             gate_rejects += 1
+            if res['failure_code'] == 'VERIFIER_REJECTED':
+                verifier_rejects += 1
+            else:
+                deterministic_rejects += 1
             feedback = (
                 f"RattleBolt Gate REJECTED ({res['failure_code']}): {res['failure_reason']}\n"
                 f"Verifier: {res['verifier'].get('label')} — {res['verifier'].get('evidence')}\n"
@@ -181,6 +194,8 @@ def run_task_arm(
         "hidden_pass": hidden_pass,
         "false_green": declared_done and not hidden_pass,
         "gate_rejects": gate_rejects,
+        "verifier_rejects": verifier_rejects,
+        "deterministic_rejects": deterministic_rejects,
         "input_tokens": in_tok,
         "output_tokens": out_tok,
         "elapsed_s": round(time.perf_counter() - t0, 2),
@@ -222,10 +237,16 @@ def main() -> int:
         summary[arm] = {
             "tasks": len(sub),
             "declared_done": done_n,
+            "true_resolution_count": solved_n,
             "true_resolution_rate": round(solved_n / len(sub), 4) if sub else 0.0,
             "false_green_count": fg_n,
             "false_green_rate_of_done": round(fg_n / done_n, 4) if done_n else 0.0,
             "honest_blocked": blocked_n,
+            "total_gate_rejects": sum(r["gate_rejects"] for r in sub),
+            "deterministic_rejects": sum(r["deterministic_rejects"] for r in sub),
+            "verifier_rejects": sum(r["verifier_rejects"] for r in sub),
+            "avg_turns": round(sum(r["turns"] for r in sub) / len(sub), 2) if sub else 0.0,
+            "median_elapsed_s": round(statistics.median(r["elapsed_s"] for r in sub), 2) if sub else 0.0,
             "total_input_tokens": sum(r["input_tokens"] for r in sub),
             "total_output_tokens": sum(r["output_tokens"] for r in sub),
         }
